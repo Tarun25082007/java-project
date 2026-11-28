@@ -1,0 +1,90 @@
+package com.codejudge.judge;
+
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+
+@Service
+public class JudgeExecutionManager {
+
+    private static final Logger log = LoggerFactory.getLogger(JudgeExecutionManager.class);
+
+    private final JudgeService judgeService;
+    private final JudgeMetrics metrics;
+    private final ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor();
+    private final Semaphore concurrencySemaphore;
+
+    public JudgeExecutionManager(JudgeService judgeService) {
+        this(judgeService, new JudgeMetrics(), new JudgeProperties());
+    }
+
+    public JudgeExecutionManager(JudgeService judgeService, JudgeMetrics metrics) {
+        this(judgeService, metrics, new JudgeProperties());
+    }
+
+    @Autowired
+    public JudgeExecutionManager(
+            JudgeService judgeService, JudgeMetrics metrics, JudgeProperties properties) {
+        this.judgeService = judgeService;
+        this.metrics = metrics;
+        this.concurrencySemaphore = new Semaphore(properties.getMaxConcurrentJobs());
+    }
+
+    @PreDestroy
+    void shutdown() {
+        executorService.shutdown();
+    }
+
+    /**
+     * Queues a judge evaluation on a Virtual Thread, bounded by the configured concurrency semaphore.
+     */
+    public CompletableFuture<JudgeResult> submitJob(
+            String language, String sourceCode, List<TestCaseInput> testCases) {
+        int testCount = testCases == null ? 0 : testCases.size();
+        metrics.incrementQueued();
+
+        return CompletableFuture.supplyAsync(() -> {
+            boolean acquired = false;
+            try {
+                try {
+                    concurrencySemaphore.acquire();
+                    acquired = true;
+                } finally {
+                    metrics.decrementQueued();
+                }
+
+                metrics.incrementActive();
+                try {
+                    log.info("Starting judge evaluation: language={}, testCases={}", language, testCount);
+
+                    long startNanos = System.nanoTime();
+                    JudgeResult result = judgeService.evaluate(language, sourceCode, testCases);
+                    long wallTimeMs = (System.nanoTime() - startNanos) / 1_000_000L;
+
+                    metrics.recordCompletion(result);
+                    log.info("Finished judge evaluation: language={}, verdict={}, executionTimeMs={}, wallTimeMs={}",
+                            language, result.verdict(), result.executionTimeMs(), wallTimeMs);
+                    return result;
+                } finally {
+                    metrics.decrementActive();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                log.warn("Judge evaluation interrupted while waiting for semaphore permit: language={}", language);
+                throw new IllegalStateException("Judge evaluation was interrupted", e);
+            } finally {
+                if (acquired) {
+                    concurrencySemaphore.release();
+                }
+            }
+        }, executorService);
+    }
+}

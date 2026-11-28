@@ -1,0 +1,47 @@
+package com.codejudge.judge;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+
+public final class CRunner implements LanguageRunner {
+
+    private final String binaryName;
+
+    public CRunner() {
+        boolean isWindows = System.getProperty("os.name", "")
+                .toLowerCase(Locale.ROOT)
+                .contains("win");
+        this.binaryName = isWindows ? "main.exe" : "main";
+    }
+
+    @Override
+    public String languageId() {
+        return "C";
+    }
+
+    @Override
+    public void writeSource(Path workDir, String sourceCode) throws IOException {
+        Files.writeString(workDir.resolve("main.c"), sourceCode, StandardCharsets.UTF_8);
+    }
+
+    @Override
+    public Optional<List<String>> compileCommand() {
+        return Optional.of(List.of("gcc", "main.c", "-o", binaryName));
+    }
+
+    @Override
+    public String compilerMissingMessage() {
+        return "GCC compiler not found on server";
+    }
+
+    @Override
+    public ProcessBuilder buildRunProcess(Path workDir) {
+        return new ProcessBuilder(workDir.resolve(binaryName).toString())
+                .directory(workDir.toFile());
+    }
+}
