@@ -1,0 +1,288 @@
+package com.codejudge.judge;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
+
+@Service
+public class SandboxJudgeService implements JudgeService {
+
+    private static final Executor VIRTUAL_THREAD_RUNNER = runnable -> Thread.ofVirtual().start(runnable);
+
+    private final JudgeProperties properties;
+
+    public SandboxJudgeService() {
+        this(new JudgeProperties());
+    }
+
+    @Autowired
+    public SandboxJudgeService(JudgeProperties properties) {
+        this.properties = properties;
+    }
+
+    @Override
+    public CompletableFuture<JudgeResult> evaluateAsync(
+            String language, String sourceCode, List<TestCaseInput> testCases) {
+        return CompletableFuture.supplyAsync(() -> evaluate(language, sourceCode, testCases), VIRTUAL_THREAD_RUNNER);
+    }
+
+    @Override
+    public JudgeResult evaluate(String language, String sourceCode, List<TestCaseInput> testCases) {
+        if (sourceCode == null) {
+            throw new IllegalArgumentException("Source code must not be null");
+        }
+        LanguageRunner runner = resolveRunner(language);
+
+        Optional<String> securityError = CodeSecurityScanner.scan(runner.languageId(), sourceCode);
+        if (securityError.isPresent()) {
+            return new JudgeResult("RUNTIME_ERROR", 0L, securityError.get(), List.of());
+        }
+
+        List<TestCaseInput> cases = testCases == null ? List.of() : testCases;
+
+        Path tempDir = null;
+        try {
+            tempDir = Files.createTempDirectory("judge_");
+            runner.writeSource(tempDir, sourceCode);
+
+            Optional<List<String>> compileCmd = runner.compileCommand();
+            if (compileCmd.isPresent()) {
+                CompileOutcome compileOutcome = compile(tempDir, compileCmd.get(), runner.compilerMissingMessage());
+                if (!compileOutcome.success()) {
+                    return new JudgeResult("COMPILATION_ERROR", 0L, compileOutcome.output(), List.of());
+                }
+            }
+
+            List<TestCaseOutcome> outcomes = new ArrayList<>(cases.size());
+            long totalTimeMs = 0L;
+            String overallVerdict = "ACCEPTED";
+
+            for (int i = 0; i < cases.size(); i++) {
+                TestCaseOutcome outcome = runSingleTestCase(tempDir, runner, i + 1, cases.get(i));
+                outcomes.add(outcome);
+                totalTimeMs += outcome.executionTimeMs();
+                if (!outcome.passed() && "ACCEPTED".equals(overallVerdict)) {
+                    overallVerdict = outcome.verdict();
+                }
+            }
+
+            return new JudgeResult(overallVerdict, totalTimeMs, "", outcomes);
+        } catch (IOException e) {
+            throw new IllegalStateException("Sandbox execution failed due to I/O error", e);
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    private LanguageRunner resolveRunner(String language) {
+        if (language == null) {
+            throw new IllegalArgumentException("Unsupported language: null");
+        }
+        return switch (language.trim().toUpperCase(Locale.ROOT)) {
+            case "JAVA" -> new JavaRunner(properties);
+            case "C" -> new CRunner();
+            case "PYTHON" -> new PythonRunner();
+            default -> throw new IllegalArgumentException("Unsupported language: " + language);
+        };
+    }
+
+    private CompileOutcome compile(Path tempDir, List<String> compileCommand, String compilerMissingMessage) {
+        ProcessBuilder pb = new ProcessBuilder(compileCommand).directory(tempDir.toFile());
+        try {
+            ProcessResult result = executeProcess(pb, null, properties.getCompileTimeoutSeconds());
+            if (result.timedOut()) {
+                return new CompileOutcome(false,
+                        "Compilation timed out after " + properties.getCompileTimeoutSeconds() + " seconds.");
+            }
+            if (result.exitCode() != 0) {
+                String errorOutput = result.stderr().isBlank() ? result.stdout() : result.stderr();
+                return new CompileOutcome(false, errorOutput);
+            }
+            return new CompileOutcome(true, "");
+        } catch (IOException e) {
+            return new CompileOutcome(false, compilerMissingMessage);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new CompileOutcome(false, "Compilation interrupted.");
+        }
+    }
+
+    private TestCaseOutcome runSingleTestCase(
+            Path tempDir, LanguageRunner runner, int index, TestCaseInput testCase) throws IOException {
+        String input = testCase.input() == null ? "" : testCase.input();
+        String expected = testCase.expectedOutput() == null ? "" : testCase.expectedOutput();
+
+        ProcessBuilder pb = runner.buildRunProcess(tempDir);
+        try {
+            ProcessResult result = executeProcess(pb, input, properties.getRunTimeoutSeconds());
+
+            if (result.outputLimitExceeded()) {
+                return new TestCaseOutcome(index, false, "RUNTIME_ERROR", result.elapsedMs(),
+                        "Output limit exceeded", expected);
+            }
+            if (result.timedOut()) {
+                return new TestCaseOutcome(index, false, "TIME_LIMIT_EXCEEDED", result.elapsedMs(), "", expected);
+            }
+            if (result.exitCode() != 0) {
+                String errorOutput = combineFailureOutput(result.stdout(), result.stderr());
+                return new TestCaseOutcome(index, false, "RUNTIME_ERROR", result.elapsedMs(), errorOutput, expected);
+            }
+
+            String normalizedActual = OutputComparator.normalize(result.stdout());
+            String normalizedExpected = OutputComparator.normalize(expected);
+            boolean passed = normalizedActual.equals(normalizedExpected);
+            String verdict = passed ? "ACCEPTED" : "WRONG_ANSWER";
+
+            String actualPreview = passed ? normalizedActual : OutputComparator.truncatePreview(normalizedActual);
+            String expectedPreview = passed ? normalizedExpected : OutputComparator.truncatePreview(normalizedExpected);
+
+            return new TestCaseOutcome(index, passed, verdict, result.elapsedMs(), actualPreview, expectedPreview);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new TestCaseOutcome(index, false, "RUNTIME_ERROR", 0L, "Execution interrupted.", expected);
+        }
+    }
+
+    private ProcessResult executeProcess(ProcessBuilder pb, String stdinInput, int timeoutSeconds)
+            throws IOException, InterruptedException {
+        long startNanos = System.nanoTime();
+        Process process = pb.start();
+        AtomicBoolean outputLimitExceeded = new AtomicBoolean(false);
+        int maxOutputBytes = properties.getMaxOutputBytes();
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<String> stdoutFuture = executor.submit(
+                    () -> readBoundedStream(process.getInputStream(), process, outputLimitExceeded, maxOutputBytes));
+            Future<String> stderrFuture = executor.submit(
+                    () -> readBoundedStream(process.getErrorStream(), process, outputLimitExceeded, maxOutputBytes));
+
+            if (stdinInput != null) {
+                try (OutputStream stdin = process.getOutputStream()) {
+                    stdin.write(stdinInput.getBytes(StandardCharsets.UTF_8));
+                    stdin.flush();
+                } catch (IOException ignored) {
+                    // Process may exit before consuming all stdin.
+                }
+            }
+
+            boolean finished;
+            try {
+                finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                killProcessTree(process);
+                throw e;
+            }
+
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            if (outputLimitExceeded.get()) {
+                killProcessTree(process);
+                return new ProcessResult(-1, elapsedMs, true, false, "", "");
+            }
+            if (!finished) {
+                killProcessTree(process);
+                return new ProcessResult(-1, elapsedMs, false, true, "", "");
+            }
+
+            String stdout = getFutureSafely(stdoutFuture);
+            String stderr = getFutureSafely(stderrFuture);
+            return new ProcessResult(process.exitValue(), elapsedMs, false, false, stdout, stderr);
+        }
+    }
+
+    private static String combineFailureOutput(String stdout, String stderr) {
+        if (stderr != null && !stderr.isBlank()) {
+            return (stdout == null || stdout.isBlank()) ? stderr : stdout + "\n" + stderr;
+        }
+        return stdout == null ? "" : stdout;
+    }
+
+    private static void killProcessTree(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+    }
+
+    private static String readBoundedStream(
+            InputStream inputStream, Process process, AtomicBoolean outputLimitExceeded, int maxOutputBytes)
+            throws IOException {
+        byte[] buffer = new byte[4096];
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int total = 0;
+        int read;
+        while ((read = inputStream.read(buffer)) != -1) {
+            if (total + read > maxOutputBytes) {
+                int remaining = maxOutputBytes - total;
+                if (remaining > 0) {
+                    out.write(buffer, 0, remaining);
+                }
+                outputLimitExceeded.set(true);
+                killProcessTree(process);
+                break;
+            }
+            out.write(buffer, 0, read);
+            total += read;
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    private static String getFutureSafely(Future<String> future) {
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "";
+        } catch (ExecutionException e) {
+            return "";
+        }
+    }
+
+    private static void deleteRecursively(Path dir) {
+        if (dir == null || !Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder())
+                    .forEach(path -> {
+                        try {
+                            Files.deleteIfExists(path);
+                        } catch (Exception ignored) {
+                            // Windows may briefly hold locks on terminated executables; ignore cleanly.
+                        }
+                    });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private record CompileOutcome(boolean success, String output) {
+    }
+
+    private record ProcessResult(
+            int exitCode,
+            long elapsedMs,
+            boolean outputLimitExceeded,
+            boolean timedOut,
+            String stdout,
+            String stderr
+    ) {
+    }
+}

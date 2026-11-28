@@ -1,0 +1,47 @@
+package com.codejudge.judge;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+
+public final class PythonRunner implements LanguageRunner {
+
+    private final String pythonExecutable;
+
+    public PythonRunner() {
+        boolean isWindows = System.getProperty("os.name", "")
+                .toLowerCase(Locale.ROOT)
+                .contains("win");
+        this.pythonExecutable = isWindows ? "python" : "python3";
+    }
+
+    @Override
+    public String languageId() {
+        return "PYTHON";
+    }
+
+    @Override
+    public void writeSource(Path workDir, String sourceCode) throws IOException {
+        Files.writeString(workDir.resolve("main.py"), sourceCode, StandardCharsets.UTF_8);
+    }
+
+    @Override
+    public Optional<List<String>> compileCommand() {
+        return Optional.empty();
+    }
+
+    @Override
+    public String compilerMissingMessage() {
+        return "Python interpreter not found on server";
+    }
+
+    @Override
+    public ProcessBuilder buildRunProcess(Path workDir) {
+        return new ProcessBuilder(pythonExecutable, "-u", "main.py")
+                .directory(workDir.toFile());
+    }
+}
