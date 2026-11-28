@@ -1,0 +1,51 @@
+package com.codejudge.data.model;
+
+import jakarta.persistence.*;
+import lombok.*;
+
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "problems")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class Problem {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String title;
+
+    @Lob
+    @Column(columnDefinition = "TEXT", nullable = false)
+    private String description;
+
+    @Column(nullable = false, length = 32)
+    private String difficulty; // EASY, MEDIUM, HARD
+
+    @Column(nullable = false)
+    private Integer timeLimitMs;
+
+    @Column(nullable = false)
+    private Integer memoryLimitMb;
+
+    @OneToMany(mappedBy = "problem", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    @Builder.Default
+    private List<TestCase> testCases = new ArrayList<>();
+
+    public void addTestCase(TestCase testCase) {
+        testCases.add(testCase);
+        testCase.setProblem(this);
+    }
+
+    public void removeTestCase(TestCase testCase) {
+        testCases.remove(testCase);
+        testCase.setProblem(null);
+    }
+}

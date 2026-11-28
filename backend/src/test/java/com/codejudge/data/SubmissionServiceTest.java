@@ -1,0 +1,191 @@
+package com.codejudge.data;
+
+import com.codejudge.common.dto.SubmissionCreatedResponse;
+import com.codejudge.common.dto.SubmissionRequest;
+import com.codejudge.common.dto.SubmissionResultResponse;
+import com.codejudge.data.exception.BadRequestException;
+import com.codejudge.data.exception.ResourceNotFoundException;
+import com.codejudge.data.model.Problem;
+import com.codejudge.data.model.Submission;
+import com.codejudge.data.model.TestCase;
+import com.codejudge.data.repository.ProblemRepository;
+import com.codejudge.data.repository.SubmissionRepository;
+import com.codejudge.judge.JudgeExecutionManager;
+import com.codejudge.judge.JudgeResult;
+import com.codejudge.judge.TestCaseOutcome;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class SubmissionServiceTest {
+
+    @Mock
+    private SubmissionRepository submissionRepository;
+
+    @Mock
+    private ProblemRepository problemRepository;
+
+    @Mock
+    private JudgeExecutionManager judgeExecutionManager;
+
+    private SubmissionService submissionService;
+
+    @BeforeEach
+    void setUp() {
+        submissionService = new SubmissionService(submissionRepository, problemRepository, judgeExecutionManager);
+    }
+
+    @Test
+    void createSubmission_validRequest_persistsPendingAndTriggersJudge() {
+        Problem problem = Problem.builder()
+                .id(1L)
+                .title("Two Sum")
+                .description("Desc")
+                .difficulty("EASY")
+                .timeLimitMs(2000)
+                .memoryLimitMb(256)
+                .testCases(new ArrayList<>())
+                .build();
+        problem.addTestCase(TestCase.builder().id(10L).input("input1").expectedOutput("output1").sample(true).build());
+
+        when(problemRepository.findById(1L)).thenReturn(Optional.of(problem));
+
+        when(submissionRepository.save(any(Submission.class))).thenAnswer(invocation -> {
+            Submission s = invocation.getArgument(0);
+            if (s.getId() == null) {
+                s.setId(42L);
+            }
+            return s;
+        });
+
+        when(judgeExecutionManager.submitJob(anyString(), anyString(), anyList()))
+                .thenReturn(new CompletableFuture<>());
+
+        SubmissionRequest request = new SubmissionRequest(1L, "Alice", "JAVA", "class Main {}");
+
+        SubmissionCreatedResponse response = submissionService.createSubmission(request);
+
+        assertNotNull(response);
+        assertEquals(42L, response.id());
+        assertEquals(1L, response.problemId());
+        assertEquals("Alice", response.studentName());
+        assertEquals("JAVA", response.language());
+        assertEquals("PENDING", response.verdict());
+
+        verify(submissionRepository, times(1)).save(any(Submission.class));
+        verify(judgeExecutionManager, times(1)).submitJob(eq("JAVA"), eq("class Main {}"), anyList());
+    }
+
+    @Test
+    void createSubmission_problemNotFound_throwsResourceNotFound() {
+        when(problemRepository.findById(999L)).thenReturn(Optional.empty());
+
+        SubmissionRequest request = new SubmissionRequest(999L, "Alice", "JAVA", "class Main {}");
+
+        assertThrows(ResourceNotFoundException.class, () -> submissionService.createSubmission(request));
+        verify(judgeExecutionManager, never()).submitJob(anyString(), anyString(), anyList());
+    }
+
+    @Test
+    void createSubmission_invalidRequest_throwsBadRequest() {
+        SubmissionRequest request = new SubmissionRequest(1L, "", "JAVA", "code");
+        assertThrows(BadRequestException.class, () -> submissionService.createSubmission(request));
+
+        SubmissionRequest nullCode = new SubmissionRequest(1L, "Alice", "JAVA", null);
+        assertThrows(BadRequestException.class, () -> submissionService.createSubmission(nullCode));
+    }
+
+    @Test
+    void handleJudgeCompletion_success_updatesVerdictAndTestCases() {
+        Submission submission = Submission.builder()
+                .id(42L)
+                .studentName("Alice")
+                .language("JAVA")
+                .verdict("PENDING")
+                .createdAt(LocalDateTime.now())
+                .testCaseResults(new ArrayList<>())
+                .build();
+
+        when(submissionRepository.findById(42L)).thenReturn(Optional.of(submission));
+
+        TestCase tc1 = TestCase.builder().id(101L).input("in").expectedOutput("out").sample(true).build();
+        List<TestCase> testCases = List.of(tc1);
+
+        TestCaseOutcome outcome = new TestCaseOutcome(0, true, "ACCEPTED", 45L, "out", "out");
+        JudgeResult judgeResult = new JudgeResult("ACCEPTED", 45L, "", List.of(outcome));
+
+        submissionService.handleJudgeCompletion(42L, testCases, judgeResult, null);
+
+        assertEquals("ACCEPTED", submission.getVerdict());
+        assertEquals(45L, submission.getExecutionTimeMs());
+        assertEquals(1, submission.getTestCaseResults().size());
+        assertEquals(101L, submission.getTestCaseResults().get(0).getTestCaseId());
+        assertTrue(submission.getTestCaseResults().get(0).getPassed());
+        verify(submissionRepository, times(1)).save(submission);
+    }
+
+    @Test
+    void handleJudgeCompletion_withException_updatesVerdictToRuntimeError() {
+        Submission submission = Submission.builder()
+                .id(42L)
+                .verdict("PENDING")
+                .createdAt(LocalDateTime.now())
+                .build();
+
+        when(submissionRepository.findById(42L)).thenReturn(Optional.of(submission));
+
+        submissionService.handleJudgeCompletion(42L, List.of(), null, new RuntimeException("Compilation process killed"));
+
+        assertEquals("RUNTIME_ERROR", submission.getVerdict());
+        assertTrue(submission.getCompileOutput().contains("Compilation process killed"));
+        verify(submissionRepository, times(1)).save(submission);
+    }
+
+    @Test
+    void getSubmissionResult_found_returnsMappedResponse() {
+        Problem problem = Problem.builder().id(1L).build();
+        Submission submission = Submission.builder()
+                .id(42L)
+                .problem(problem)
+                .studentName("Alice")
+                .language("JAVA")
+                .verdict("ACCEPTED")
+                .executionTimeMs(120L)
+                .compileOutput("")
+                .testCaseResults(new ArrayList<>())
+                .build();
+
+        when(submissionRepository.findById(42L)).thenReturn(Optional.of(submission));
+
+        SubmissionResultResponse response = submissionService.getSubmissionResult(42L);
+
+        assertNotNull(response);
+        assertEquals(42L, response.id());
+        assertEquals(1L, response.problemId());
+        assertEquals("Alice", response.studentName());
+        assertEquals("ACCEPTED", response.verdict());
+        assertEquals(120L, response.executionTimeMs());
+    }
+
+    @Test
+    void getSubmissionResult_notFound_throwsResourceNotFound() {
+        when(submissionRepository.findById(999L)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> submissionService.getSubmissionResult(999L));
+    }
+}
