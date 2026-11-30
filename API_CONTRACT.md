@@ -1,173 +1,53 @@
 # CodeJudge API Contract
 
-Base URL (local development): `http://localhost:8080`
-CORS is enabled globally for `http://localhost:5173`.
+Base URL: `http://localhost:8080` (or proxied `/api/*` via Nginx in production)
 
----
+## 1. Authentication (`/api/auth`)
 
-## 1. List Problems
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Public | Register a `STUDENT` or `INSTRUCTOR`, sets `HttpOnly` `codejudge_refresh` cookie, returns `AuthResponse`. |
+| `POST` | `/api/auth/login` | Public | Authenticate email + password, sets `codejudge_refresh` cookie, returns `AuthResponse`. |
+| `POST` | `/api/auth/refresh` | Cookie | Rotates refresh cookie and returns a fresh `accessToken` + `user`. |
+| `POST` | `/api/auth/logout` | Public | Clears `codejudge_refresh` cookie (`204 No Content`). |
+| `GET` | `/api/auth/me` | Bearer | Returns `UserProfileResponse` for current user. |
 
-**Endpoint:** `GET /api/problems`
+## 2. Problems (`/api/problems` & `/api/admin`)
 
-**Response (`200 OK`):**
-```json
-[
-  {
-    "id": 1,
-    "title": "Two Sum",
-    "difficulty": "EASY",
-    "timeLimitMs": 2000,
-    "memoryLimitMb": 256
-  }
-]
-```
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/problems?search=&difficulty=&tag=` | Public / Optional Bearer | Returns `List<ProblemSummaryResponse>` enriched with `tags`, `acceptanceRate`, `totalSubmissions`, and `userStatus` (`SOLVED`/`ATTEMPTED`/`UNSOLVED`). |
+| `GET` | `/api/problems/{id}` | Public / Optional Bearer | Returns `ProblemDetailResponse` with Markdown `description`, `constraints`, `starterCode`, and `sampleTestCases` only. |
+| `GET` | `/api/admin/problems/{id}` | `INSTRUCTOR` | Returns `AdminProblemDetailResponse` including all hidden and sample test cases. |
+| `POST` | `/api/problems` | `INSTRUCTOR` | Creates a problem with test cases, tags, constraints, and starter code (`201 Created`). |
+| `PUT` | `/api/problems/{id}` | `INSTRUCTOR` | Diff-updates problem and test cases in-place preserving existing `TestCase` IDs. |
+| `DELETE` | `/api/problems/{id}` | `INSTRUCTOR` | Deletes a problem and cascades submissions (`204 No Content`). |
+| `GET` | `/api/admin/analytics` | `INSTRUCTOR` | Returns `AnalyticsOverviewResponse` with verdict counts, per-problem acceptance, and `JudgeMetrics`. |
 
----
+## 3. Submissions, Run & SSE (`/api/submissions`, `/api/leaderboard`)
 
-## 2. Get Problem Details
+Rate-limited per authenticated user/IP on `POST /api/submissions` and `POST /api/submissions/run` (`429 Too Many Requests` + `Retry-After`).
 
-**Endpoint:** `GET /api/problems/{id}`
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/submissions` | Bearer | Queues async judge evaluation (`JAVA`, `C`, `PYTHON`), binds owner from JWT (`201 Created`). |
+| `POST` | `/api/submissions/run` | Bearer | Runs code against sample cases or `customInput` without DB persistence or holding JDBC connections. |
+| `GET` | `/api/submissions/{id}` | Bearer | Returns `SubmissionResultResponse` (hidden test cases masked as `[hidden]`; `sourceCode` restricted to owner or `INSTRUCTOR`). |
+| `GET` | `/api/submissions/{id}/stream` | Bearer / `?token=` | `text/event-stream` pushing `VERDICT_UPDATE` events via `SubmissionEventBus`. |
+| `GET` | `/api/submissions?problemId=&verdict=&language=&mine=&page=0&size=20` | Bearer | Returns `PageResponse<SubmissionSummaryResponse>`. |
+| `GET` | `/api/leaderboard` | Public | Returns `List<LeaderboardEntryResponse>` ranked by unique solved problems and avg runtime. |
 
-**Response (`200 OK`):**
-```json
-{
-  "id": 1,
-  "title": "Two Sum",
-  "description": "Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.",
-  "difficulty": "EASY",
-  "timeLimitMs": 2000,
-  "memoryLimitMb": 256,
-  "sampleTestCases": [
-    {
-      "id": 1,
-      "input": "4\n2 7 11 15\n9",
-      "expectedOutput": "0 1"
-    }
-  ]
-}
-```
+## 4. Plagiarism Detection (`/api/problems/{id}/plagiarism`)
 
----
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/problems/{id}/plagiarism?crossLanguage=false` | `INSTRUCTOR` | Returns `List<PlagiarismPairResponse>` with boilerplate exclusion, language grouping, and review status. |
+| `GET` | `/api/problems/{id}/plagiarism/compare?submissionAId=&submissionBId=` | `INSTRUCTOR` | Returns `PlagiarismCompareResponse` with `codeA`, `codeB`, `matchedLinesA`, `matchedLinesB`, and review metadata. |
+| `PUT` | `/api/problems/{id}/plagiarism/review` | `INSTRUCTOR` | Persists `PlagiarismReview` (`PENDING`, `CONFIRMED`, `DISMISSED`, `notes`). |
 
-## 3. Submit Code
+## 5. Judge Telemetry (`/api/judge`)
 
-**Endpoint:** `POST /api/submissions`
-
-**Request Body:**
-- `problemId` (`number`, required)
-- `studentName` (`string`, required)
-- `language` (`string`, required): `"JAVA"`, `"C"`, or `"PYTHON"` (backend supports all three; the student web UI currently exposes `"JAVA"` and `"C"`)
-- `sourceCode` (`string`, required)
-
-```json
-{
-  "problemId": 1,
-  "studentName": "Alice",
-  "language": "JAVA",
-  "sourceCode": "import java.util.*; public class Main { public static void main(String[] args) { ... } }"
-}
-```
-
-**Response (`201 Created` or `202 Accepted`):**
-```json
-{
-  "id": 42,
-  "problemId": 1,
-  "studentName": "Alice",
-  "language": "JAVA",
-  "verdict": "PENDING"
-}
-```
-
----
-
-## 4. Get Submission Result
-
-**Endpoint:** `GET /api/submissions/{id}`
-
-**Allowed `verdict` values:**
-- `"PENDING"`
-- `"ACCEPTED"`
-- `"WRONG_ANSWER"`
-- `"COMPILATION_ERROR"`
-- `"TIME_LIMIT_EXCEEDED"`
-- `"RUNTIME_ERROR"`
-
-**Response (`200 OK`):**
-```json
-{
-  "id": 42,
-  "problemId": 1,
-  "studentName": "Alice",
-  "language": "JAVA",
-  "verdict": "ACCEPTED",
-  "executionTimeMs": 124,
-  "compileOutput": "",
-  "testCaseResults": [
-    {
-      "testCaseId": 1,
-      "passed": true,
-      "verdict": "ACCEPTED",
-      "executionTimeMs": 62,
-      "actualOutput": "0 1",
-      "expectedOutput": "0 1"
-    }
-  ]
-}
-```
-
----
-
-## 5. Get Plagiarism Report for a Problem
-
-**Endpoint:** `GET /api/problems/{id}/plagiarism`
-
-**Response (`200 OK`):**
-Returns a list of flagged submission pairs:
-```json
-[
-  {
-    "submissionAId": 42,
-    "submissionBId": 45,
-    "studentA": "Alice",
-    "studentB": "Bob",
-    "similarityPercent": 92.5
-  }
-]
-```
-
----
-
-## 6. List Submissions
-
-**Endpoint:** `GET /api/submissions` (returns up to 100 latest submissions) or `GET /api/submissions?problemId={id}`
-
-**Response (`200 OK`):**
-Returns an array of `SubmissionResultResponse` objects ordered newest first.
-Note: For hidden test cases (`sample = false`), `actualOutput` and `expectedOutput` are masked as `"[hidden]"`.
-
----
-
-## 7. Problem CRUD (Instructor)
-
-- `POST /api/problems` (`201 Created`) — Create a problem (`title`, `description`, `difficulty` in `EASY|MEDIUM|HARD`, `timeLimitMs` in `100..15000`, `memoryLimitMb` in `16..1024`, at least 1 test case).
-- `PUT /api/problems/{id}` (`200 OK`) — Update an existing problem.
-- `DELETE /api/problems/{id}` (`204 No Content`) — Delete a problem and its associated submissions.
-
----
-
-## 8. Error Responses
-
-All errors follow a uniform JSON structure:
-```json
-{
-  "timestamp": "2026-11-30T20:00:00",
-  "status": 400,
-  "error": "Bad Request",
-  "message": "Unsupported language: RUST. Supported languages: JAVA, C, PYTHON"
-}
-```
-- `400 Bad Request` — Validation failure, malformed JSON, or invalid path/query parameter types.
-- `404 Not Found` — Missing problem, submission, or demo preset.
-- `503 Service Unavailable` — Judge execution queue capacity (`judge.max-queued-jobs`) reached.
-- `500 Internal Server Error` — Sanitized unexpected server error.
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/judge/metrics` | `INSTRUCTOR` | Returns live `JudgeMetrics.MetricsSnapshot` (`activeJobs`, `queuedJobs`, verdict counters). |
+| `POST` | `/api/judge/dry-run` | `INSTRUCTOR` + `judge.diagnostics.enabled=true` | Ad-hoc sandbox dry run. |

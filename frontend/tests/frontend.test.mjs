@@ -16,12 +16,16 @@ import {
 } from '../src/data/mockSubmissions.js';
 import {
   ApiError,
+  configureApiAuth,
   createSubmission,
+  getPlagiarismComparison,
   getPlagiarismReport,
   getProblemById,
   getProblems,
   getSubmissionResult,
   getSubmissions,
+  runCode,
+  updatePlagiarismReview,
 } from '../src/services/api.js';
 import {
   CODE_TEMPLATES,
@@ -34,6 +38,7 @@ const originalFetch = globalThis.fetch;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  configureApiAuth({ getAccessToken: () => null, onRefreshToken: null, onAuthFailure: null });
 });
 
 function mockJsonResponse(status, body) {
@@ -50,14 +55,16 @@ function mockJsonResponse(status, body) {
 }
 
 describe('CodeJudge templates and similarity helpers', () => {
-  it('supports only JAVA and C languages with valid starter templates', () => {
+  it('supports JAVA, C, and PYTHON languages with valid starter templates', () => {
     assert.deepEqual(
       SUPPORTED_LANGUAGES.map((l) => l.id),
-      ['JAVA', 'C']
+      ['JAVA', 'C', 'PYTHON']
     );
     assert.match(CODE_TEMPLATES.JAVA, /public class Main/);
     assert.match(CODE_TEMPLATES.C, /int main\s*\(/);
+    assert.match(CODE_TEMPLATES.PYTHON, /def solve/);
     assert.equal(getLanguageConfig('C').monacoLanguage, 'c');
+    assert.equal(getLanguageConfig('PYTHON').monacoLanguage, 'python');
     assert.equal(getLanguageConfig('UNKNOWN').id, 'JAVA');
   });
 
@@ -95,7 +102,7 @@ describe('Mock datasets match API contract DTOs', () => {
     for (const sub of MOCK_SUBMISSIONS) {
       assert.ok(sub.id);
       assert.ok(sub.problemId);
-      assert.ok(['JAVA', 'C'].includes(sub.language));
+      assert.ok(['JAVA', 'C', 'PYTHON'].includes(sub.language));
       assert.ok(Array.isArray(sub.testCaseResults));
     }
 
@@ -153,24 +160,104 @@ describe('API service contract validation and error handling', () => {
     });
   });
 
-  it('validates outgoing POST /api/submissions request before fetching', async () => {
+  it('rejects unsupported language before fetching and allows PYTHON', async () => {
     let called = false;
     globalThis.fetch = async () => {
       called = true;
-      return {};
+      return {
+        ok: true,
+        status: 201,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          id: 99,
+          problemId: 1,
+          studentName: 'Alice',
+          language: 'PYTHON',
+          verdict: 'PENDING',
+        }),
+      };
     };
 
     await assert.rejects(
       () =>
         createSubmission({
           problemId: 1,
-          studentName: 'Alice',
-          language: 'PYTHON',
-          sourceCode: 'print(1)',
+          language: 'RUST',
+          sourceCode: 'fn main() {}',
         }),
       (err) => err instanceof ApiError && err.status === 400
     );
     assert.equal(called, false);
+
+    const pyCreated = await createSubmission({
+      problemId: 1,
+      language: 'PYTHON',
+      sourceCode: 'print(1)',
+    });
+    assert.equal(pyCreated.language, 'PYTHON');
+    assert.equal(called, true);
+  });
+
+  it('supports runCode with customInput payload', async () => {
+    let sentBody = null;
+    globalThis.fetch = async (_url, init) => {
+      sentBody = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          problemId: 1,
+          language: 'PYTHON',
+          verdict: 'ACCEPTED',
+          executionTimeMs: 18,
+          compileOutput: '',
+          testCaseResults: [
+            { testCaseId: null, passed: true, verdict: 'ACCEPTED', executionTimeMs: 18, actualOutput: '42', expectedOutput: '' },
+          ],
+        }),
+      };
+    };
+
+    const res = await runCode({
+      problemId: 1,
+      language: 'PYTHON',
+      sourceCode: 'print(input())',
+      customInput: '42',
+    });
+    assert.equal(sentBody.customInput, '42');
+    assert.equal(res.verdict, 'ACCEPTED');
+  });
+
+  it('retries once on 401 using refresh token hook', async () => {
+    let callCount = 0;
+    configureApiAuth({
+      getAccessToken: () => 'expired-token',
+      onRefreshToken: async () => 'fresh-token',
+    });
+
+    globalThis.fetch = async (_url, init) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return {
+          ok: false,
+          status: 401,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ message: 'Unauthorized' }),
+        };
+      }
+      assert.equal(init.headers.Authorization, 'Bearer fresh-token');
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [],
+      };
+    };
+
+    const list = await getProblems();
+    assert.deepEqual(list, []);
+    assert.equal(callCount, 2);
   });
 
   it('handles POST /api/submissions and GET /api/submissions/{id}', async () => {
@@ -238,7 +325,7 @@ describe('API service contract validation and error handling', () => {
     );
   });
 
-  it('validates GET /api/submissions and GET /api/submissions?problemId=1', async () => {
+  it('validates paginated GET /api/submissions and plagiarism compare/review endpoints', async () => {
     const requestedUrls = [];
     globalThis.fetch = async (url) => {
       requestedUrls.push(url);
@@ -246,33 +333,50 @@ describe('API service contract validation and error handling', () => {
         ok: true,
         status: 200,
         headers: { get: () => 'application/json' },
-        json: async () => [
-          {
-            id: 55,
-            problemId: 1,
-            studentName: 'Alice',
-            language: 'JAVA',
-            verdict: 'ACCEPTED',
-            executionTimeMs: 42,
-            compileOutput: '',
-            testCaseResults: [],
-          },
-        ],
+        json: async () => ({
+          content: [
+            {
+              id: 55,
+              problemId: 1,
+              problemTitle: 'Two Sum',
+              studentName: 'Alice',
+              language: 'JAVA',
+              verdict: 'ACCEPTED',
+              executionTimeMs: 42,
+              passedCount: 2,
+              totalCount: 2,
+            },
+          ],
+          page: 0,
+          size: 20,
+          totalElements: 1,
+          totalPages: 1,
+        }),
       };
     };
 
-    const all = await getSubmissions();
-    assert.equal(all.length, 1);
-    assert.equal(all[0].id, 55);
-    assert.match(requestedUrls[0], /\/api\/submissions$/);
+    const pageRes = await getSubmissions({ problemId: 1, mine: true });
+    assert.equal(pageRes.content.length, 1);
+    assert.equal(pageRes.content[0].id, 55);
+    assert.match(requestedUrls[0], /\/api\/submissions\?problemId=1&mine=true&page=0&size=20$/);
 
-    const byProblem = await getSubmissions({ problemId: 1 });
-    assert.equal(byProblem.length, 1);
-    assert.match(requestedUrls[1], /\/api\/submissions\?problemId=1$/);
+    globalThis.fetch = mockJsonResponse(200, {
+      submissionAId: 10,
+      submissionBId: 11,
+      similarityPercent: 88.5,
+      matchedLinesA: [3, 4],
+      matchedLinesB: [3, 4],
+    });
+    const cmp = await getPlagiarismComparison(1, 10, 11);
+    assert.equal(cmp.similarityPercent, 88.5);
 
-    await assert.rejects(
-      () => getSubmissions({ problemId: -5 }),
-      (err) => err instanceof ApiError && err.status === 400
-    );
+    globalThis.fetch = mockJsonResponse(200, { status: 'CONFIRMED', notes: 'Copied' });
+    const rev = await updatePlagiarismReview(1, {
+      submissionAId: 10,
+      submissionBId: 11,
+      status: 'CONFIRMED',
+      notes: 'Copied',
+    });
+    assert.equal(rev.status, 'CONFIRMED');
   });
 });

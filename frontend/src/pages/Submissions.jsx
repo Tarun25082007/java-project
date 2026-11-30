@@ -1,368 +1,307 @@
-import { AlertTriangle, ArrowRight, Clock, RefreshCw, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, Code2, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
+import MonacoCodeEditor from '../components/MonacoCodeEditor';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import VerdictBadge from '../components/VerdictBadge';
 import VerdictPanel from '../components/VerdictPanel';
-import {
-  loadSessionSubmissions,
-  MOCK_SUBMISSIONS,
-} from '../data/mockSubmissions';
 import { getSubmissionResult, getSubmissions } from '../services/api';
+import { getLanguageConfig } from '../utils/codeTemplates';
+
+const VERDICTS = ['ALL', 'ACCEPTED', 'WRONG_ANSWER', 'COMPILATION_ERROR', 'TIME_LIMIT_EXCEEDED', 'RUNTIME_ERROR', 'PENDING'];
+const LANGUAGES = ['ALL', 'JAVA', 'C', 'PYTHON'];
 
 export default function Submissions() {
-  const [sessionSubmissions] = useState(() => loadSessionSubmissions());
-  const [liveSubmissions, setLiveSubmissions] = useState([]);
+  const [pageData, setPageData] = useState({ content: [], page: 0, totalElements: 0, totalPages: 0 });
   const [loadingList, setLoadingList] = useState(true);
-  const [usingMockFallback, setUsingMockFallback] = useState(false);
   const [listError, setListError] = useState(null);
-  const [reloadTick, setReloadTick] = useState(0);
+
+  const [verdictFilter, setVerdictFilter] = useState('ALL');
+  const [languageFilter, setLanguageFilter] = useState('ALL');
+  const [mineOnly, setMineOnly] = useState(false);
+  const [page, setPage] = useState(0);
 
   const [lookupId, setLookupId] = useState('');
   const [selectedSubmission, setSelectedSubmission] = useState(null);
-  const [selectedIsMock, setSelectedIsMock] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState(null);
 
-  const [loadingLookup, setLoadingLookup] = useState(false);
-  const [lookupError, setLookupError] = useState(null);
+  const fetchList = useCallback(async (signal) => {
+    setLoadingList(true);
+    setListError(null);
+    try {
+      const res = await getSubmissions({
+        verdict: verdictFilter,
+        language: languageFilter,
+        mine: mineOnly,
+        page,
+        size: 15,
+        signal,
+      });
+      setPageData(res);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setListError(err?.message || 'Failed to load submissions.');
+      }
+    } finally {
+      setLoadingList(false);
+    }
+  }, [verdictFilter, languageFilter, mineOnly, page]);
 
   useEffect(() => {
     const controller = new AbortController();
-
-    getSubmissions({ signal: controller.signal })
-      .then((list) => {
-        if (controller.signal.aborted) return;
-        setLiveSubmissions(list);
-        setUsingMockFallback(false);
-        setListError(null);
-        setSelectedSubmission((prev) => prev || list[0] || sessionSubmissions[0] || null);
-        setSelectedIsMock(false);
-      })
-      .catch((err) => {
-        if (err?.name === 'AbortError' || controller.signal.aborted) return;
-        if (err?.isNetworkError) {
-          setUsingMockFallback(true);
-          setListError(null);
-          setSelectedSubmission(
-            (prev) => prev || sessionSubmissions[0] || MOCK_SUBMISSIONS[0] || null
-          );
-          setSelectedIsMock(sessionSubmissions.length === 0);
-        } else {
-          setListError(err?.message || 'Failed to load submission history.');
-          setUsingMockFallback(false);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoadingList(false);
-        }
-      });
-
+    fetchList(controller.signal);
     return () => controller.abort();
-  }, [reloadTick, sessionSubmissions]);
+  }, [fetchList]);
 
-  const handleRefreshList = () => {
-    setLoadingList(true);
-    setListError(null);
-    setReloadTick((prev) => prev + 1);
+  const loadSubmissionDetail = async (id) => {
+    setLoadingDetail(true);
+    setDetailError(null);
+    try {
+      const detail = await getSubmissionResult(id);
+      setSelectedSubmission(detail);
+    } catch (err) {
+      setDetailError(err?.message || `Failed to load submission #${id}.`);
+    } finally {
+      setLoadingDetail(false);
+    }
   };
 
-  const handleLookupSubmit = async (event) => {
-    event.preventDefault();
+  const handleLookupSubmit = (e) => {
+    e.preventDefault();
     const trimmed = lookupId.trim();
-    if (!trimmed) return;
-
-    setLoadingLookup(true);
-    setLookupError(null);
-
-    try {
-      const result = await getSubmissionResult(trimmed);
-      setSelectedSubmission(result);
-      setSelectedIsMock(false);
-    } catch (err) {
-      if (err?.isNetworkError) {
-        const mockMatch = MOCK_SUBMISSIONS.find(
-          (item) => String(item.id) === trimmed
-        );
-        if (mockMatch) {
-          setSelectedSubmission(mockMatch);
-          setSelectedIsMock(true);
-        } else {
-          setLookupError(
-            `${err.message} (Mock IDs available offline: ${MOCK_SUBMISSIONS.map((m) => m.id).join(', ')})`
-          );
-        }
-      } else {
-        setLookupError(err?.message || `Submission #${trimmed} not found.`);
-      }
-    } finally {
-      setLoadingLookup(false);
+    if (trimmed) {
+      loadSubmissionDetail(trimmed);
     }
   };
 
-  const handleSelectItem = (item, isMock) => {
-    setLookupError(null);
-    setSelectedSubmission(item);
-    setSelectedIsMock(isMock);
-  };
-
-  const handleRefreshSelected = async () => {
-    if (!selectedSubmission?.id || selectedIsMock) return;
-    setLoadingLookup(true);
-    setLookupError(null);
-    try {
-      const updated = await getSubmissionResult(selectedSubmission.id);
-      setSelectedSubmission(updated);
-      setSelectedIsMock(false);
-      setLiveSubmissions((prev) =>
-        prev.map((item) => (item.id === updated.id ? updated : item))
-      );
-    } catch (err) {
-      setLookupError(err?.message || `Failed to refresh submission #${selectedSubmission.id}.`);
-    } finally {
-      setLoadingLookup(false);
-    }
-  };
-
-  const displayedLiveOrSession =
-    liveSubmissions.length > 0 ? liveSubmissions : sessionSubmissions;
+  const rows = pageData.content || [];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="mx-auto max-w-7xl space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-text-primary">
-            Submission Results
-          </h2>
+          <h2 className="text-lg font-semibold text-text-primary">Submissions</h2>
           <p className="text-sm text-text-secondary">
-            Inspect live submission history via <code className="font-mono text-xs text-accent">GET /api/submissions</code> or look up a specific ID.
+            Filter submissions across problems, inspect test case verdicts, and view source code.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRefreshList}
-          disabled={loadingList}
-          className="inline-flex items-center gap-2 self-start rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card-hover disabled:opacity-50 sm:self-auto"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          Refresh History
-        </button>
-      </div>
-
-      {usingMockFallback ? (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/30 bg-warning-muted/40 px-4 py-3 text-xs"
-        >
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-            <p className="text-text-primary">
-              <strong className="text-warning">Offline Fallback:</strong> Backend API is unreachable. Showing session cache and sample mock submissions.
-            </p>
+        <form onSubmit={handleLookupSubmit} className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+            <input
+              type="number"
+              min="1"
+              value={lookupId}
+              onChange={(e) => setLookupId(e.target.value)}
+              placeholder="Submission ID..."
+              className="h-9 w-40 rounded-lg border border-border-subtle bg-card pr-3 pl-8 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+            />
           </div>
           <button
-            type="button"
-            onClick={handleRefreshList}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-warning/40 bg-card px-3 py-1.5 font-medium text-text-primary hover:bg-card-hover"
+            type="submit"
+            disabled={loadingDetail || !lookupId.trim()}
+            className="h-9 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           >
-            <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            Retry Live API
+            Inspect
           </button>
-        </div>
-      ) : null}
+          <button
+            type="button"
+            onClick={() => fetchList()}
+            disabled={loadingList}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary hover:bg-card-hover"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+          </button>
+        </form>
+      </div>
 
-      <form
-        onSubmit={handleLookupSubmit}
-        className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-card p-4 sm:flex-row sm:items-center"
-      >
-        <div className="relative flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-muted"
-            aria-hidden="true"
-          />
-          <input
-            type="number"
-            min="1"
-            value={lookupId}
-            onChange={(e) => setLookupId(e.target.value)}
-            placeholder="Lookup submission ID (e.g. 42)"
-            aria-label="Lookup submission by ID"
-            className="w-full rounded-lg border border-border-subtle bg-surface py-2 pr-3 pl-9 text-sm text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={loadingLookup || !lookupId.trim()}
-          className="inline-flex items-center justify-center rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+      <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border-subtle bg-card p-3">
+        <select
+          value={verdictFilter}
+          onChange={(e) => {
+            setVerdictFilter(e.target.value);
+            setPage(0);
+          }}
+          aria-label="Filter by verdict"
+          className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary"
         >
-          {loadingLookup ? 'Fetching...' : 'Fetch Result'}
-        </button>
-      </form>
+          {VERDICTS.map((v) => (
+            <option key={v} value={v}>
+              Verdict: {v}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={languageFilter}
+          onChange={(e) => {
+            setLanguageFilter(e.target.value);
+            setPage(0);
+          }}
+          aria-label="Filter by language"
+          className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary"
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l} value={l}>
+              Language: {l}
+            </option>
+          ))}
+        </select>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border-subtle bg-canvas px-3 py-1.5 text-xs text-text-secondary">
+          <input
+            type="checkbox"
+            checked={mineOnly}
+            onChange={(e) => {
+              setMineOnly(e.target.checked);
+              setPage(0);
+            }}
+            className="accent-accent"
+          />
+          <span>My Submissions Only</span>
+        </label>
+
+        <span className="ml-auto font-mono text-xs text-text-muted tabular-nums">
+          {pageData.totalElements ?? 0} total
+        </span>
+      </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-5">
-          {loadingList ? (
-            <LoadingSkeleton rows={4} label="Loading submission history" />
-          ) : listError ? (
-            <ErrorState
-              title="Unable to load submission history"
-              message={listError}
-              onRetry={handleRefreshList}
-            />
-          ) : displayedLiveOrSession.length > 0 ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>
-                  {liveSubmissions.length > 0
-                    ? `Recent Submissions (${liveSubmissions.length})`
-                    : `This Session (${sessionSubmissions.length})`}
-                </CardTitle>
-              </CardHeader>
-              <CardBody className="divide-y divide-border-subtle p-0">
-                {displayedLiveOrSession.map((item) => {
-                  const active =
-                    selectedSubmission?.id === item.id && !selectedIsMock;
-                  return (
-                    <button
-                      key={`sub-${item.id}`}
-                      type="button"
-                      onClick={() => handleSelectItem(item, false)}
-                      className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                        active ? 'bg-accent-muted/40' : 'hover:bg-card-hover/60'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="font-mono text-xs font-semibold text-text-primary">
-                          Submission #{item.id} · Problem #{item.problemId}
-                        </p>
-                        <p className="mt-0.5 flex items-center gap-2 text-xs text-text-secondary">
-                          <span>{item.studentName}</span>
-                          <span>·</span>
-                          <span>{item.language}</span>
-                          {item.executionTimeMs != null ? (
-                            <span className="inline-flex items-center gap-1 tabular-nums">
-                              <Clock className="h-3 w-3" aria-hidden="true" />
-                              {item.executionTimeMs}ms
-                            </span>
-                          ) : null}
-                        </p>
-                      </div>
-                      <VerdictBadge verdict={item.verdict} />
-                    </button>
-                  );
-                })}
-              </CardBody>
-            </Card>
-          ) : !usingMockFallback ? (
-            <EmptyState
-              title="No submissions yet"
-              description="Submit a solution from a problem workspace to see verdicts here."
-            />
-          ) : null}
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <CardTitle>Submission History</CardTitle>
+          </CardHeader>
+          <CardBody className="space-y-3 p-3">
+            {loadingList ? (
+              <LoadingSkeleton lines={5} />
+            ) : listError ? (
+              <ErrorState title="Could not load submissions" message={listError} onRetry={() => fetchList()} />
+            ) : rows.length === 0 ? (
+              <EmptyState title="No submissions found" description="Try adjusting your filters or submit a solution." />
+            ) : (
+              <>
+                <div className="space-y-2">
+                  {rows.map((item) => {
+                    const selected = selectedSubmission?.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => loadSubmissionDetail(item.id)}
+                        className={`w-full rounded-xl border p-3 text-left transition-colors ${
+                          selected
+                            ? 'border-accent bg-accent-muted/30'
+                            : 'border-border-subtle bg-surface hover:bg-card-hover'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-text-primary">
+                            {item.problemTitle || `Problem #${item.problemId}`}
+                          </span>
+                          <VerdictBadge verdict={item.verdict} />
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-secondary">
+                          <span>
+                            #{item.id} • {item.studentName} •{' '}
+                            <span className="font-mono">{item.language}</span>
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {item.totalCount ? `${item.passedCount ?? 0}/${item.totalCount} • ` : ''}
+                            {item.executionTimeMs ?? 0} ms
+                          </span>
+                        </div>
+                        {item.createdAt ? (
+                          <p className="mt-1 text-[10px] text-text-muted">
+                            {new Date(item.createdAt).toLocaleString()}
+                          </p>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
 
-          {usingMockFallback ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>Sample Mock Submissions</CardTitle>
-                <span className="rounded bg-warning-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-warning">
-                  Mock Data
-                </span>
-              </CardHeader>
-              <CardBody className="divide-y divide-border-subtle p-0">
-                {MOCK_SUBMISSIONS.map((item) => {
-                  const active =
-                    selectedSubmission?.id === item.id && selectedIsMock;
-                  return (
+                {pageData.totalPages > 1 ? (
+                  <div className="flex items-center justify-between border-t border-border-subtle pt-3 text-xs">
                     <button
-                      key={`mock-${item.id}`}
                       type="button"
-                      onClick={() => handleSelectItem(item, true)}
-                      className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                        active ? 'bg-accent-muted/40' : 'hover:bg-card-hover/60'
-                      }`}
+                      disabled={page <= 0}
+                      onClick={() => setPage((p) => Math.max(0, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-card px-2.5 py-1 text-text-primary disabled:opacity-40"
                     >
-                      <div className="min-w-0">
-                        <p className="font-mono text-xs font-semibold text-text-primary">
-                          Submission #{item.id} · Problem #{item.problemId}
-                        </p>
-                        <p className="mt-0.5 flex items-center gap-2 text-xs text-text-secondary">
-                          <span>{item.studentName}</span>
-                          <span>·</span>
-                          <span>{item.language}</span>
-                          {item.executionTimeMs != null ? (
-                            <span className="inline-flex items-center gap-1 tabular-nums">
-                              <Clock className="h-3 w-3" aria-hidden="true" />
-                              {item.executionTimeMs}ms
-                            </span>
-                          ) : null}
-                        </p>
-                      </div>
-                      <VerdictBadge verdict={item.verdict} />
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Prev
                     </button>
-                  );
-                })}
-              </CardBody>
-            </Card>
-          ) : null}
-        </div>
+                    <span className="font-mono text-text-secondary">
+                      Page {page + 1} / {pageData.totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={page + 1 >= pageData.totalPages}
+                      onClick={() => setPage((p) => p + 1)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-card px-2.5 py-1 text-text-primary disabled:opacity-40"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </CardBody>
+        </Card>
 
-        <div className="lg:col-span-7">
+        <div className="space-y-4 lg:col-span-7">
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle>
-                {selectedSubmission
-                  ? `Submission #${selectedSubmission.id} Details`
-                  : 'Submission Details'}
+                {selectedSubmission ? `Submission #${selectedSubmission.id}` : 'Submission Inspector'}
               </CardTitle>
-              <div className="flex items-center gap-3">
-                {selectedSubmission && !selectedIsMock ? (
-                  <button
-                    type="button"
-                    onClick={handleRefreshSelected}
-                    disabled={loadingLookup}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card-hover disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={`h-3 w-3 ${loadingLookup ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    Refresh
-                  </button>
-                ) : null}
-                {selectedSubmission?.problemId ? (
-                  <Link
-                    to={`/workspace/${selectedSubmission.problemId}`}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
-                  >
-                    <span>Open Problem #{selectedSubmission.problemId}</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                ) : null}
-              </div>
+              {selectedSubmission?.problemId ? (
+                <Link
+                  to={`/workspace/${selectedSubmission.problemId}`}
+                  className="text-xs font-medium text-accent hover:underline"
+                >
+                  Open Problem
+                </Link>
+              ) : null}
             </CardHeader>
             <CardBody>
-              {loadingLookup ? (
-                <LoadingSkeleton rows={4} label="Loading submission result" />
-              ) : lookupError ? (
-                <ErrorState title="Lookup failed" message={lookupError} />
-              ) : selectedSubmission ? (
-                <VerdictPanel
-                  key={selectedSubmission.id}
-                  submission={selectedSubmission}
-                  isMockResponse={selectedIsMock}
-                />
+              {loadingDetail ? (
+                <LoadingSkeleton lines={4} />
+              ) : detailError ? (
+                <ErrorState title="Lookup failed" message={detailError} />
               ) : (
-                <EmptyState
-                  title="No submission selected"
-                  description="Select a submission or fetch one by ID."
-                />
+                <VerdictPanel mode="submit" submission={selectedSubmission} />
               )}
             </CardBody>
           </Card>
+
+          {selectedSubmission?.sourceCode ? (
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between">
+                <CardTitle className="flex items-center gap-2">
+                  <Code2 className="h-4 w-4 text-accent" />
+                  Submitted Source Code ({selectedSubmission.language})
+                </CardTitle>
+              </CardHeader>
+              <CardBody className="p-0">
+                <div className="h-72">
+                  <MonacoCodeEditor
+                    readOnly
+                    language={getLanguageConfig(selectedSubmission.language).monacoLanguage}
+                    value={selectedSubmission.sourceCode}
+                  />
+                </div>
+              </CardBody>
+            </Card>
+          ) : selectedSubmission ? (
+            <div className="rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
+              Source code is restricted to the submission author and instructors.
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

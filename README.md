@@ -1,55 +1,52 @@
-# CodeJudge
+# CodeJudge — Online Coding Judge & Plagiarism Detection Platform
 
-An automated online code judging platform with a Spring Boot 3.4 (Java 21) backend, Virtual Thread sandbox execution engine, Winnowing-based plagiarism detector, and React + Vite + Monaco IDE frontend.
+CodeJudge is a full-stack competitive programming judge, isolated code execution sandbox, and academic integrity studio built with **Spring Boot 3.4 (Java 21)**, **PostgreSQL / H2 + Flyway**, and **React 19 + Vite + Monaco Editor**.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI["React + Monaco Frontend"] -->|REST JSON| API["Spring Boot Controllers"]
-    API --> Data["Data Layer (JPA / H2)"]
-    Data -->|afterCommit| Queue["JudgeExecutionManager (Bounded Queue + Semaphore)"]
-    Queue -->|Virtual Threads| Sandbox["SandboxJudgeService (Java / C / Python)"]
-    Data --> Plag["Winnowing Plagiarism Engine"]
+    UI["React 19 + Monaco IDE (Nginx)"] -->|"JWT Bearer + HttpOnly Refresh"| Sec["Spring Security 6 + RateLimitFilter"]
+    UI -->|"EventSource SSE /api/submissions/{id}/stream"| Bus["SubmissionEventBus"]
+    Sec --> Data["Problem / Submission / Auth Services"]
+    Sec --> Plag["Winnowing Plagiarism Engine"]
+    Data --> DB[("PostgreSQL 16 + Flyway / H2 Dev")]
+    Data -->|"Atomic Semaphore Queue"| Judge["JudgeExecutionManager (Virtual Threads)"]
+    Judge --> Exec{"SandboxExecutor"}
+    Exec -->|"dev: process"| Proc["LocalProcessExecutor (Java / GCC / Python3)"]
+    Exec -->|"prod: docker"| Dock["DockerSandboxExecutor (--network=none, --read-only, cgroups)"]
+    Judge -->|"After Commit"| Bus
 ```
 
-## Quickstart
+## Key Features
 
-### Prerequisites
-- **Backend:** Java 21 (JDK), Maven 3.9+, `gcc` (optional for C judging), `python3`/`python` (optional for Python judging)
-- **Frontend:** Node.js 20+ and npm
+- **Stateless JWT Auth & RBAC**: Short-lived access tokens + `HttpOnly SameSite=Lax` refresh cookies with `STUDENT` and `INSTRUCTOR` roles and sliding-window rate limiting on `/api/submissions*`.
+- **Isolated Multi-Language Sandbox**: Supports **Java 21**, **C (GCC)**, and **Python 3** via `SandboxExecutor` (`process` mode for local dev, `docker` mode for hardened container isolation), atomic `Semaphore` queue bounding, and fail-closed hidden test case masking.
+- **Real-Time Verdict Streaming**: `SseEmitter` (`GET /api/submissions/{id}/stream`) with automatic client polling fallback.
+- **Line-Accurate Plagiarism Studio**: Tokenized winnowing detector with boilerplate starter-code exclusion, same-language grouping, matched line highlighting, Monaco `DiffEditor`, persisted instructor reviews (`CONFIRMED` / `DISMISSED`), and CSV export.
+- **Instructor Problem Studio & Analytics**: Full problem & test-case CRUD (`/instructor/problems/*`), Markdown + KaTeX statements, Recharts analytics, and live judge queue metrics.
 
-### Run Backend
+## Local Development
+
+### Backend (H2 Dev Profile)
 ```bash
 cd backend
 mvn spring-boot:run
 ```
-Backend listens on `http://localhost:8080`.
 
-### Run Frontend
+### Frontend
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Frontend listens on `http://localhost:5173`.
 
-## Verification & Tests
+## Production Deployment (Docker Compose)
 
-### Backend Tests
 ```bash
-cd backend
-mvn test
+docker compose up --build -d
 ```
 
-### Frontend Lint, Tests & Build
-```bash
-cd frontend
-npm run lint && npm test && npm run build
-```
-
-## Production Sandboxing Note
-
-`CodeSecurityScanner` provides static pre-execution filtering, `JavaRunner` enforces `-Xmx` heap caps, and `PythonRunner` runs with `-I` (isolated mode). However, **C and Python child processes do not have OS-level memory or syscall limits enforced by the JVM**. For untrusted multi-tenant production deployments, run the judge worker inside an OS-level container/sandbox (such as Docker with `--network=none`, `--memory`, `--pids-limit`, or `nsjail` + Linux `cgroups`).
-
-Diagnostics endpoints (`/api/judge/*`) are disabled by default and must be explicitly enabled via `judge.diagnostics.enabled=true` only in trusted development environments.
+- **Frontend (Nginx)**: `http://localhost:3000`
+- **Backend API**: `http://localhost:8080`
+- **PostgreSQL 16**: Managed internal service with Flyway migrations (`V1__init_schema.sql`, `V2__seed_starter_problems.sql`).

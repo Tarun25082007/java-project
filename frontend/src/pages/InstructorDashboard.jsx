@@ -1,190 +1,309 @@
 import {
-  AlertTriangle,
-  ArrowRight,
+  Activity,
+  BarChart3,
+  Edit3,
+  FilePlus2,
   GitCompareArrows,
-  Info,
+  Layers,
   RefreshCw,
-  ShieldAlert,
+  Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { toast } from 'sonner';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
 import DifficultyBadge from '../components/DifficultyBadge';
-import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
-import { MOCK_PLAGIARISM_BY_PROBLEM } from '../data/mockPlagiarism';
-import { MOCK_PROBLEMS } from '../data/mockProblems';
-import { getProblems } from '../services/api';
+import { ErrorState, LoadingSkeleton } from '../components/StatusState';
+import {
+  deleteProblem,
+  getAnalyticsOverview,
+  getProblems,
+} from '../services/api';
+
+const VERDICT_COLORS = {
+  ACCEPTED: '#10b981',
+  WRONG_ANSWER: '#ef4444',
+  COMPILATION_ERROR: '#f59e0b',
+  TIME_LIMIT_EXCEEDED: '#f97316',
+  RUNTIME_ERROR: '#ec4899',
+  PENDING: '#3b82f6',
+};
 
 export default function InstructorDashboard() {
+  const [analytics, setAnalytics] = useState(null);
   const [problems, setProblems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [usingMockData, setUsingMockData] = useState(false);
-  const [reloadTick, setReloadTick] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-
-    getProblems({ signal: controller.signal })
-      .then((data) => {
-        if (controller.signal.aborted) return;
-        setProblems(data);
-        setError(null);
-        setUsingMockData(false);
-      })
-      .catch((err) => {
-        if (err?.name === 'AbortError' || controller.signal.aborted) return;
-
-        if (err?.isNetworkError) {
-          setProblems(MOCK_PROBLEMS);
-          setUsingMockData(true);
-          setError(null);
-        } else {
-          setProblems([]);
-          setUsingMockData(false);
-          setError(err?.message || 'Failed to load problems from backend.');
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [reloadTick]);
-
-  const handleRetry = () => {
+  const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError(null);
-    setUsingMockData(false);
-    setReloadTick((prev) => prev + 1);
+    try {
+      const [overview, probList] = await Promise.all([
+        getAnalyticsOverview(),
+        getProblems(),
+      ]);
+      setAnalytics(overview);
+      setProblems(probList);
+    } catch (err) {
+      setError(err?.message || 'Failed to load instructor analytics.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const handleDeleteProblem = async (problem) => {
+    if (!window.confirm(`Delete "${problem.title}" and all its submissions?`)) return;
+    try {
+      await deleteProblem(problem.id);
+      toast.success(`Deleted "${problem.title}"`);
+      loadDashboard();
+    } catch (err) {
+      toast.error(err?.message || 'Failed to delete problem');
+    }
   };
 
+  if (loading) {
+    return <LoadingSkeleton lines={8} />;
+  }
+
+  if (error) {
+    return <ErrorState title="Instructor Hub unavailable" message={error} onRetry={loadDashboard} />;
+  }
+
+  const verdictData = Object.entries(analytics?.verdictCounts || {}).map(([name, value]) => ({
+    name,
+    value,
+    color: VERDICT_COLORS[name] || '#64748b',
+  }));
+
+  const problemStatsData = (analytics?.problemStats || []).slice(0, 8);
+  const judgeMetrics = analytics?.judgeMetrics;
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-text-primary">
-            Instructor Integrity Hub
-          </h2>
+          <h2 className="text-lg font-semibold text-text-primary">Instructor Hub</h2>
           <p className="text-sm text-text-secondary">
-            Review automated similarity reports across submitted programming problems.
+            Platform analytics, live sandbox queue telemetry, and problem authoring controls.
           </p>
         </div>
 
-        <Link
-          to="/instructor/plagiarism"
-          className="inline-flex items-center gap-2 self-start rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover sm:self-auto"
-        >
-          <GitCompareArrows className="h-4 w-4" aria-hidden="true" />
-          <span>Open Plagiarism Dashboard</span>
-        </Link>
-      </div>
-
-      <div
-        role="note"
-        className="flex items-start gap-3 rounded-xl border border-accent/25 bg-accent-muted/30 p-4 text-xs text-text-secondary"
-      >
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-        <div className="space-y-1">
-          <p className="font-semibold text-text-primary">
-            Human Review Required — Not Automatic Proof
-          </p>
-          <p>
-            Similarity percentages highlight structural or lexical overlap between submissions as indicators for instructor review, not definitive proof of plagiarism. Development role switching is active without authentication.
-          </p>
-        </div>
-      </div>
-
-      {usingMockData ? (
-        <div
-          role="status"
-          className="flex flex-col gap-3 rounded-xl border border-warning/30 bg-warning-muted/40 px-4 py-3 text-xs text-text-primary sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div className="flex items-center gap-2.5">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-            <span>
-              <strong className="text-warning">Offline Mock Data:</strong> Backend API is unreachable. Showing sample problem catalog.
-            </span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleRetry}
-            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-warning/40 bg-card px-3 py-1.5 font-medium text-text-primary hover:bg-card-hover sm:self-auto"
+            onClick={loadDashboard}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs font-medium text-text-primary hover:bg-card-hover"
           >
-            <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            Retry Live API
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
           </button>
+          <Link
+            to="/instructor/plagiarism"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs font-medium text-text-primary hover:bg-card-hover"
+          >
+            <GitCompareArrows className="h-3.5 w-3.5 text-accent" />
+            Plagiarism Lab
+          </Link>
+          <Link
+            to="/instructor/problems/new"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+            New Problem
+          </Link>
         </div>
-      ) : null}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardBody className="space-y-1 p-4">
+            <p className="text-xs font-medium text-text-secondary">Total Problems</p>
+            <p className="font-mono text-2xl font-bold text-text-primary tabular-nums">
+              {analytics?.totalProblems ?? 0}
+            </p>
+          </CardBody>
+        </Card>
+        <Card>
+          <CardBody className="space-y-1 p-4">
+            <p className="text-xs font-medium text-text-secondary">Total Submissions</p>
+            <p className="font-mono text-2xl font-bold text-text-primary tabular-nums">
+              {analytics?.totalSubmissions ?? 0}
+            </p>
+          </CardBody>
+        </Card>
+        <Card>
+          <CardBody className="space-y-1 p-4">
+            <p className="text-xs font-medium text-text-secondary">Overall Acceptance</p>
+            <p className="font-mono text-2xl font-bold text-success tabular-nums">
+              {Number(analytics?.overallAcceptanceRate ?? 0).toFixed(1)}%
+            </p>
+          </CardBody>
+        </Card>
+        <Card>
+          <CardBody className="space-y-1 p-4">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-text-secondary">
+              <Activity className="h-3.5 w-3.5 text-accent" />
+              Judge Queue (Active / Queued)
+            </p>
+            <p className="font-mono text-2xl font-bold text-text-primary tabular-nums">
+              {judgeMetrics?.activeJobs ?? 0} / {judgeMetrics?.queuedJobs ?? 0}
+            </p>
+          </CardBody>
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-accent" />
+              Acceptance Rate by Problem (%)
+            </CardTitle>
+          </CardHeader>
+          <CardBody className="h-64">
+            {problemStatsData.length === 0 ? (
+              <p className="text-xs text-text-secondary">No problem data yet.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={problemStatsData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="title" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                  <YAxis domain={[0, 100]} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0f172a',
+                      borderColor: '#1e293b',
+                      color: '#f8fafc',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Bar dataKey="acceptanceRate" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-accent" />
+              Verdict Distribution
+            </CardTitle>
+          </CardHeader>
+          <CardBody className="h-64">
+            {verdictData.length === 0 ? (
+              <p className="text-xs text-text-secondary">No submissions recorded yet.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={verdictData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={48}
+                    outerRadius={80}
+                    paddingAngle={3}
+                  >
+                    {verdictData.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0f172a',
+                      borderColor: '#1e293b',
+                      color: '#f8fafc',
+                      fontSize: '12px',
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </CardBody>
+        </Card>
+      </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-accent" aria-hidden="true" />
-            <span>Select a Problem to Inspect Plagiarism</span>
-          </CardTitle>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>Problem Bank Management</CardTitle>
+          <Link
+            to="/instructor/problems/new"
+            className="text-xs font-medium text-accent hover:underline"
+          >
+            + Create Problem
+          </Link>
         </CardHeader>
-        <CardBody>
-          {loading ? (
-            <LoadingSkeleton rows={4} label="Loading problems for instructor review" />
-          ) : error ? (
-            <ErrorState
-              title="Could not load problems"
-              message={error}
-              onRetry={handleRetry}
-            />
-          ) : problems.length === 0 ? (
-            <EmptyState
-              title="No problems found"
-              description="No problems are available to inspect."
-            />
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {problems.map((problem) => {
-                const samplePairs = MOCK_PLAGIARISM_BY_PROBLEM[problem.id] || [];
-                const highCount = samplePairs.filter(
-                  (p) => p.similarityPercent >= 75
-                ).length;
-
-                return (
-                  <div
-                    key={problem.id}
-                    className="flex flex-col justify-between gap-3 rounded-xl border border-border-subtle bg-surface p-4 transition-colors hover:border-border-strong"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="font-mono text-xs text-text-muted">
-                          Problem #{problem.id}
-                        </span>
-                        <h3 className="mt-0.5 truncate text-sm font-semibold text-text-primary">
-                          {problem.title}
-                        </h3>
+        <CardBody className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-border-subtle bg-surface/80 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                  <th className="w-16 px-5 py-3">ID</th>
+                  <th className="px-5 py-3">Title</th>
+                  <th className="w-28 px-5 py-3">Difficulty</th>
+                  <th className="w-32 px-5 py-3">Submissions</th>
+                  <th className="w-28 px-5 py-3">Acceptance</th>
+                  <th className="w-40 px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-subtle">
+                {problems.map((p) => (
+                  <tr key={p.id} className="hover:bg-card-hover/60">
+                    <td className="px-5 py-3 font-mono text-xs text-text-muted">#{p.id}</td>
+                    <td className="px-5 py-3 font-medium text-text-primary">{p.title}</td>
+                    <td className="px-5 py-3">
+                      <DifficultyBadge difficulty={p.difficulty} />
+                    </td>
+                    <td className="px-5 py-3 font-mono text-xs text-text-secondary">
+                      {p.totalSubmissions ?? 0}
+                    </td>
+                    <td className="px-5 py-3 font-mono text-xs text-text-secondary">
+                      {p.totalSubmissions > 0 ? `${Number(p.acceptanceRate ?? 0).toFixed(1)}%` : '—'}
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          to={`/instructor/problems/${p.id}/edit`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card-hover"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          Edit
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProblem(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-danger-muted/30 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-muted/60"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
                       </div>
-                      <DifficultyBadge difficulty={problem.difficulty} />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-3 text-xs">
-                      <span className="text-text-secondary">
-                        {usingMockData
-                          ? `${samplePairs.length} mock pair(s) · ${highCount} high`
-                          : 'Query live /plagiarism endpoint'}
-                      </span>
-
-                      <Link
-                        to={`/instructor/plagiarism?problemId=${problem.id}`}
-                        className="inline-flex items-center gap-1.5 font-medium text-accent hover:underline"
-                      >
-                        <span>Inspect Report</span>
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Link>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </CardBody>
       </Card>
     </div>

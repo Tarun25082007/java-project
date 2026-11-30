@@ -9,6 +9,9 @@ import java.util.regex.Pattern;
 
 public final class CodeNormalizer {
 
+    public record PositionedToken(String token, int line) {
+    }
+
     private static final Set<String> KEYWORDS = Set.of(
             // Java
             "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
@@ -40,28 +43,62 @@ public final class CodeNormalizer {
     }
 
     public static List<String> tokenize(String language, String sourceCode) {
+        return tokenizeWithLines(language, sourceCode).stream()
+                .map(PositionedToken::token)
+                .toList();
+    }
+
+    public static List<PositionedToken> tokenizeWithLines(String language, String sourceCode) {
         if (sourceCode == null || sourceCode.isBlank()) {
             return List.of();
         }
         String lang = language == null ? "" : language.trim().toUpperCase(Locale.ROOT);
-        String withoutComments = "PYTHON".equals(lang)
-                ? PYTHON_COMMENTS.matcher(sourceCode).replaceAll(" ")
-                : C_STYLE_COMMENTS.matcher(sourceCode).replaceAll(" ");
+        Pattern commentPattern = "PYTHON".equals(lang) ? PYTHON_COMMENTS : C_STYLE_COMMENTS;
+        String withoutComments = stripCommentsPreservingLines(sourceCode, commentPattern);
 
-        List<String> tokens = new ArrayList<>();
+        List<PositionedToken> tokens = new ArrayList<>();
         Matcher matcher = TOKEN_PATTERN.matcher(withoutComments);
+        int cursor = 0;
+        int currentLine = 1;
+
         while (matcher.find()) {
-            String raw = matcher.group();
-            if (raw.startsWith("\"") || raw.startsWith("'")) {
-                tokens.add("STR");
-            } else if (Character.isDigit(raw.charAt(0))) {
-                tokens.add("NUM");
-            } else if (Character.isLetter(raw.charAt(0)) || raw.charAt(0) == '_') {
-                tokens.add(KEYWORDS.contains(raw) ? raw : "ID");
-            } else {
-                tokens.add(raw);
+            int start = matcher.start();
+            for (int i = cursor; i < start; i++) {
+                if (withoutComments.charAt(i) == '\n') {
+                    currentLine++;
+                }
             }
+            cursor = start;
+
+            String raw = matcher.group();
+            String normalized;
+            if (raw.startsWith("\"") || raw.startsWith("'")) {
+                normalized = "STR";
+            } else if (Character.isDigit(raw.charAt(0))) {
+                normalized = "NUM";
+            } else if (Character.isLetter(raw.charAt(0)) || raw.charAt(0) == '_') {
+                normalized = KEYWORDS.contains(raw) ? raw : "ID";
+            } else {
+                normalized = raw;
+            }
+            tokens.add(new PositionedToken(normalized, currentLine));
         }
         return tokens;
+    }
+
+    private static String stripCommentsPreservingLines(String source, Pattern commentPattern) {
+        Matcher m = commentPattern.matcher(source);
+        StringBuilder sb = new StringBuilder(source.length());
+        int last = 0;
+        while (m.find()) {
+            sb.append(source, last, m.start());
+            String comment = m.group();
+            for (int i = 0; i < comment.length(); i++) {
+                sb.append(comment.charAt(i) == '\n' ? '\n' : ' ');
+            }
+            last = m.end();
+        }
+        sb.append(source, last, source.length());
+        return sb.toString();
     }
 }

@@ -27,6 +27,12 @@ public class JudgeProperties {
     @Value("${judge.max-queued-jobs:64}")
     private int maxQueuedJobs = 64;
 
+    @Value("${judge.sandbox.mode:process}")
+    private String sandboxMode = "process";
+
+    @Value("${judge.docker.image:codejudge-sandbox:latest}")
+    private String dockerImage = "codejudge-sandbox:latest";
+
     public JudgeProperties() {
     }
 
@@ -56,5 +62,13 @@ public class JudgeProperties {
 
     public int getMaxQueuedJobs() {
         return maxQueuedJobs;
+    }
+
+    public String getSandboxMode() {
+        return sandboxMode;
+    }
+
+    public String getDockerImage() {
+        return dockerImage;
     }
 }

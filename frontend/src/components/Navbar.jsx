@@ -1,25 +1,26 @@
-import { GraduationCap, Menu, ShieldCheck, User } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { ROLES, useRole } from '../context/roleUtils';
+import { LogIn, LogOut, Menu, ShieldCheck, User, UserPlus } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { ROLES, useAuth } from '../context/AuthContext';
 
 function getPageTitle(pathname) {
   if (pathname.startsWith('/workspace')) return 'Coding Workspace';
   if (pathname.startsWith('/submissions')) return 'Submissions';
+  if (pathname.startsWith('/leaderboard')) return 'Leaderboard';
+  if (pathname.startsWith('/instructor/problems')) return 'Problem Studio';
   if (pathname.startsWith('/instructor/plagiarism')) return 'Plagiarism Detection';
-  if (pathname.startsWith('/instructor')) return 'Instructor Dashboard';
+  if (pathname.startsWith('/instructor')) return 'Instructor Hub';
   if (pathname.startsWith('/problems')) return 'Problems';
   return 'CodeJudge';
 }
 
 export default function Navbar({ onOpenMenu }) {
-  const { role, setRole, studentName } = useRole();
+  const { user, isAuthenticated, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
-  const handleRoleSwitch = (nextRole) => {
-    if (nextRole === role) return;
-    setRole(nextRole);
-    navigate(nextRole === ROLES.INSTRUCTOR ? '/instructor' : '/problems');
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -41,52 +42,58 @@ export default function Navbar({ onOpenMenu }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
-        {role === ROLES.STUDENT ? (
-          <div className="hidden items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 py-1 text-xs text-text-secondary sm:flex">
-            <User className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-            <span>{studentName}</span>
+      <div className="flex items-center gap-2.5">
+        {isAuthenticated && user ? (
+          <>
+            <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 text-xs">
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-accent-muted text-accent">
+                {user.role === ROLES.INSTRUCTOR ? (
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <User className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </div>
+              <span className="max-w-32 truncate font-medium text-text-primary">
+                {user.displayName}
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                  user.role === ROLES.INSTRUCTOR
+                    ? 'bg-accent-muted text-accent'
+                    : 'bg-success-muted text-success'
+                }`}
+              >
+                {user.role}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-card-hover hover:text-text-primary"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          </>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Link
+              to="/login"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:bg-card-hover"
+            >
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sign In</span>
+            </Link>
+            <Link
+              to="/register"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
+            >
+              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Register</span>
+            </Link>
           </div>
-        ) : null}
-
-        <div
-          className="flex items-center gap-1 rounded-lg border border-border-subtle bg-canvas p-1"
-          role="group"
-          aria-label="Development role switcher (no authentication)"
-          title="Development-only switch between Student and Instructor interfaces"
-        >
-          <span className="hidden px-2 text-[10px] font-semibold uppercase tracking-wider text-warning md:inline">
-            Dev View
-          </span>
-
-          <button
-            type="button"
-            onClick={() => handleRoleSwitch(ROLES.STUDENT)}
-            aria-pressed={role === ROLES.STUDENT}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              role === ROLES.STUDENT
-                ? 'bg-accent text-white'
-                : 'text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Student</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleRoleSwitch(ROLES.INSTRUCTOR)}
-            aria-pressed={role === ROLES.INSTRUCTOR}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              role === ROLES.INSTRUCTOR
-                ? 'bg-accent text-white'
-                : 'text-text-secondary hover:text-text-primary'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Instructor</span>
-          </button>
-        </div>
+        )}
       </div>
     </header>
   );

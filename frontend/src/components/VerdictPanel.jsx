@@ -10,6 +10,7 @@ import { useState } from 'react';
 import VerdictBadge from './VerdictBadge';
 
 export default function VerdictPanel({
+  mode = 'submit',
   submission,
   submitting = false,
   polling = false,
@@ -19,6 +20,7 @@ export default function VerdictPanel({
   onRetryPoll = null,
 }) {
   const [selectedTestIndex, setSelectedTestIndex] = useState(0);
+  const isRunMode = mode === 'run';
 
   if (submitting) {
     return (
@@ -27,7 +29,11 @@ export default function VerdictPanel({
         className="flex items-center gap-3 rounded-xl border border-accent/30 bg-accent-muted/30 p-4 text-xs text-text-primary"
       >
         <VerdictBadge verdict="PENDING" />
-        <span>Sending submission to CodeJudge backend...</span>
+        <span>
+          {isRunMode
+            ? 'Compiling and running against test input...'
+            : 'Sending submission to CodeJudge backend...'}
+        </span>
       </div>
     );
   }
@@ -38,7 +44,7 @@ export default function VerdictPanel({
         role="alert"
         className="rounded-xl border border-danger/30 bg-danger-muted/40 p-4 text-xs"
       >
-        <p className="font-semibold text-danger">Submission Error</p>
+        <p className="font-semibold text-danger">{isRunMode ? 'Run Error' : 'Submission Error'}</p>
         <p className="mt-1 text-text-secondary">{error}</p>
       </div>
     );
@@ -47,7 +53,18 @@ export default function VerdictPanel({
   if (!submission) {
     return (
       <div className="rounded-xl border border-border-subtle bg-card/50 p-4 text-xs text-text-secondary">
-        No submission yet. Click <span className="font-semibold text-text-primary">Submit</span> to evaluate your code against the backend judge.
+        {isRunMode ? (
+          <>
+            No run output yet. Click <span className="font-semibold text-text-primary">Run</span>{' '}
+            (or <kbd className="rounded bg-canvas px-1 py-0.5 font-mono text-[10px]">Ctrl+Enter</kbd>)
+            to test against sample cases.
+          </>
+        ) : (
+          <>
+            No submission yet. Click <span className="font-semibold text-text-primary">Submit</span>{' '}
+            to evaluate your code against all test cases.
+          </>
+        )}
       </div>
     );
   }
@@ -57,12 +74,10 @@ export default function VerdictPanel({
     : [];
   const passedCount = testCaseResults.filter((tc) => tc.passed).length;
   const failedCount = testCaseResults.length - passedCount;
-  const safeIndex =
-    selectedTestIndex < testCaseResults.length ? selectedTestIndex : 0;
+  const safeIndex = selectedTestIndex < testCaseResults.length ? selectedTestIndex : 0;
   const activeTestCase = testCaseResults[safeIndex] || null;
   const hasCompileOutput =
-    typeof submission.compileOutput === 'string' &&
-    submission.compileOutput.trim().length > 0;
+    typeof submission.compileOutput === 'string' && submission.compileOutput.trim().length > 0;
 
   return (
     <div className="space-y-3">
@@ -71,13 +86,10 @@ export default function VerdictPanel({
           role="status"
           className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-muted/40 px-3 py-2 text-[11px] text-text-primary"
         >
-          <AlertTriangle
-            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning"
-            aria-hidden="true"
-          />
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
           <span>
-            <strong className="text-warning">Simulated Mock Response:</strong>{' '}
-            Spring Boot backend is unreachable. Your source code was not compiled or executed.
+            <strong className="text-warning">Simulated Demo Mode:</strong> Backend is unreachable.
+            Your code was not compiled or executed.
           </span>
         </div>
       ) : null}
@@ -86,13 +98,17 @@ export default function VerdictPanel({
         <div className="flex flex-wrap items-center gap-3">
           <VerdictBadge verdict={submission.verdict} />
           <div className="text-xs text-text-secondary">
-            <span className="font-mono text-text-primary">#{submission.id}</span>
+            {isRunMode ? (
+              <span className="font-mono text-text-primary">Sample / Custom Run</span>
+            ) : submission.id != null ? (
+              <span className="font-mono text-text-primary">Submission #{submission.id}</span>
+            ) : null}
             {submission.language ? (
               <span className="ml-2 rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px]">
                 {submission.language}
               </span>
             ) : null}
-            {submission.studentName ? (
+            {!isRunMode && submission.studentName ? (
               <span className="ml-2 text-text-secondary">
                 by <span className="text-text-primary">{submission.studentName}</span>
               </span>
@@ -126,9 +142,7 @@ export default function VerdictPanel({
       </div>
 
       {polling ? (
-        <p className="text-xs text-accent">
-          Judging in progress... polling backend for final verdict.
-        </p>
+        <p className="text-xs text-accent">Judging in progress... streaming live verdict updates.</p>
       ) : null}
 
       {timedOut ? (
@@ -137,7 +151,7 @@ export default function VerdictPanel({
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning-muted/40 px-3 py-2 text-xs"
         >
           <span className="text-text-primary">
-            Verdict is still <strong className="text-warning">PENDING</strong> after polling timeout.
+            Verdict is still <strong className="text-warning">PENDING</strong>.
           </span>
           {onRetryPoll ? (
             <button
@@ -165,7 +179,7 @@ export default function VerdictPanel({
               className="inline-flex items-center gap-1.5 rounded-md border border-border-strong bg-card px-2.5 py-1 font-medium text-text-primary hover:bg-card-hover"
             >
               <RefreshCw className="h-3 w-3" aria-hidden="true" />
-              Retry Poll
+              Retry
             </button>
           ) : null}
         </div>
@@ -212,7 +226,9 @@ export default function VerdictPanel({
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-text-muted">
-                    Case ID #{activeTestCase.testCaseId ?? safeIndex + 1}
+                    {activeTestCase.testCaseId != null
+                      ? `Case ID #${activeTestCase.testCaseId}`
+                      : `Case #${safeIndex + 1}`}
                   </span>
                   <VerdictBadge verdict={activeTestCase.verdict} />
                 </div>
@@ -238,14 +254,16 @@ export default function VerdictPanel({
                     {activeTestCase.actualOutput ?? '(empty)'}
                   </pre>
                 </div>
-                <div>
-                  <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-text-muted">
-                    Expected Output
-                  </p>
-                  <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-canvas p-2.5 font-mono text-xs text-success">
-                    {activeTestCase.expectedOutput ?? '(empty)'}
-                  </pre>
-                </div>
+                {activeTestCase.expectedOutput !== '' && activeTestCase.expectedOutput != null ? (
+                  <div>
+                    <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-text-muted">
+                      Expected Output
+                    </p>
+                    <pre className="overflow-x-auto rounded-lg border border-border-subtle bg-canvas p-2.5 font-mono text-xs text-success">
+                      {activeTestCase.expectedOutput}
+                    </pre>
+                  </div>
+                ) : null}
               </div>
             </div>
           ) : null}

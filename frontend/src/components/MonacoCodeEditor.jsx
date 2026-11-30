@@ -1,5 +1,6 @@
 import Editor from '@monaco-editor/react';
 import { Loader2 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 
 function handleEditorBeforeMount(monaco) {
   monaco.editor.defineTheme('codejudge-dark', {
@@ -26,7 +27,35 @@ export default function MonacoCodeEditor({
   value,
   onChange,
   readOnly = false,
+  fontSize = 14,
+  wordWrap = 'off',
+  tabSize = 4,
+  onRun,
+  onSubmit,
 }) {
+  const onRunRef = useRef(onRun);
+  const onSubmitRef = useRef(onSubmit);
+
+  useEffect(() => {
+    onRunRef.current = onRun;
+  }, [onRun]);
+
+  useEffect(() => {
+    onSubmitRef.current = onSubmit;
+  }, [onSubmit]);
+
+  const handleMount = (editor, monaco) => {
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      onRunRef.current?.();
+    });
+    editor.addCommand(
+      monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter,
+      () => {
+        onSubmitRef.current?.();
+      }
+    );
+  };
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-canvas">
       <Editor
@@ -34,8 +63,9 @@ export default function MonacoCodeEditor({
         language={language}
         theme="codejudge-dark"
         value={value}
-        onChange={(nextValue) => onChange(nextValue ?? '')}
+        onChange={(nextValue) => onChange?.(nextValue ?? '')}
         beforeMount={handleEditorBeforeMount}
+        onMount={handleMount}
         loading={
           <div className="flex h-full items-center justify-center gap-2 bg-canvas text-xs text-text-secondary">
             <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
@@ -45,18 +75,18 @@ export default function MonacoCodeEditor({
         options={{
           readOnly,
           minimap: { enabled: false },
-          fontSize: 14,
-          lineHeight: 22,
+          fontSize,
+          lineHeight: Math.round(fontSize * 1.55),
           fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
           lineNumbers: 'on',
-          tabSize: 4,
+          tabSize,
           insertSpaces: true,
           detectIndentation: false,
           autoIndent: 'full',
           formatOnPaste: true,
           scrollBeyondLastLine: false,
           automaticLayout: true,
-          wordWrap: 'off',
+          wordWrap,
           padding: { top: 12, bottom: 12 },
           renderLineHighlight: 'all',
           bracketPairColorization: { enabled: true },

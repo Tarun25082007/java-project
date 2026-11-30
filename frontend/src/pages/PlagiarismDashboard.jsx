@@ -1,6 +1,6 @@
 import {
   AlertTriangle,
-  Info,
+  Download,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -14,13 +14,14 @@ import SimilarityMatrix from '../components/SimilarityMatrix';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import { getMockPlagiarismPairs } from '../data/mockPlagiarism';
 import { MOCK_PROBLEMS } from '../data/mockProblems';
-import { getPlagiarismReport, getProblems } from '../services/api';
+import { getPlagiarismReport, getProblems, IS_DEMO_MODE } from '../services/api';
 
 const THRESHOLD_PRESETS = [0, 50, 75, 90];
+const REVIEW_FILTERS = ['ALL', 'PENDING', 'CONFIRMED', 'DISMISSED'];
 
 export default function PlagiarismDashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [problems, setProblems] = useState(MOCK_PROBLEMS);
+  const [problems, setProblems] = useState(IS_DEMO_MODE ? MOCK_PROBLEMS : []);
   const paramProblemId = searchParams.get('problemId');
 
   const selectedProblemId =
@@ -31,10 +32,11 @@ export default function PlagiarismDashboard() {
   const [pairs, setPairs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [fallbackReason, setFallbackReason] = useState(null);
+  const [isMockReport, setIsMockReport] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   const [threshold, setThreshold] = useState(50);
+  const [reviewFilter, setReviewFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPair, setSelectedPair] = useState(null);
 
@@ -44,18 +46,19 @@ export default function PlagiarismDashboard() {
       .then((list) => {
         if (controller.signal.aborted || list.length === 0) return;
         setProblems(list);
-        if (paramProblemId && !list.some((p) => String(p.id) === String(paramProblemId))) {
+        if (!paramProblemId || !list.some((p) => String(p.id) === String(paramProblemId))) {
           setSearchParams({ problemId: String(list[0].id) }, { replace: true });
         }
       })
       .catch(() => {
-        // Keep MOCK_PROBLEMS selector options if backend is offline
+        // Handled by main report fetch
       });
     return () => controller.abort();
   }, [paramProblemId, setSearchParams]);
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
 
     getPlagiarismReport(selectedProblemId, { signal: controller.signal })
       .then((data) => {
@@ -65,326 +68,223 @@ export default function PlagiarismDashboard() {
         );
         setPairs(sorted);
         setError(null);
-        setFallbackReason(null);
+        setIsMockReport(false);
         setSelectedPair(sorted[0] || null);
       })
       .catch((err) => {
         if (err?.name === 'AbortError' || controller.signal.aborted) return;
 
-        if (err?.isNetworkError) {
+        if (err?.isNetworkError && IS_DEMO_MODE) {
           const mockPairs = [...getMockPlagiarismPairs(selectedProblemId)].sort(
             (a, b) => (b.similarityPercent || 0) - (a.similarityPercent || 0)
           );
           setPairs(mockPairs);
           setSelectedPair(mockPairs[0] || null);
           setError(null);
-          setFallbackReason('Backend API is unreachable.');
+          setIsMockReport(true);
         } else {
           setPairs([]);
           setSelectedPair(null);
-          setFallbackReason(null);
+          setIsMockReport(false);
           setError(err?.message || 'Failed to load plagiarism report.');
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => controller.abort();
   }, [selectedProblemId, reloadTick]);
 
-  const handleProblemChange = (nextId) => {
-    setSearchParams({ problemId: nextId });
-    setLoading(true);
-    setError(null);
-    setFallbackReason(null);
-    setSelectedPair(null);
-  };
-
-  const handleRefresh = () => {
-    setLoading(true);
-    setError(null);
-    setFallbackReason(null);
-    setReloadTick((prev) => prev + 1);
-  };
-
-  const handleLoadMockFallback = () => {
-    const mockPairs = [...getMockPlagiarismPairs(selectedProblemId)].sort(
-      (a, b) => (b.similarityPercent || 0) - (a.similarityPercent || 0)
-    );
-    setError(null);
-    setPairs(mockPairs);
-    setSelectedPair(mockPairs[0] || null);
-    setFallbackReason('Loaded sample mock plagiarism report.');
-  };
-
   const filteredPairs = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const query = searchQuery.trim().toLowerCase();
     return pairs.filter((pair) => {
-      const meetsThreshold = (Number(pair.similarityPercent) || 0) >= threshold;
-      if (!meetsThreshold) return false;
-      if (!q) return true;
-      return (
-        String(pair.studentA).toLowerCase().includes(q) ||
-        String(pair.studentB).toLowerCase().includes(q) ||
-        String(pair.submissionAId).includes(q) ||
-        String(pair.submissionBId).includes(q)
-      );
+      const meetsThreshold = (pair.similarityPercent ?? 0) >= threshold;
+      const matchesReview =
+        reviewFilter === 'ALL' ||
+        String(pair.reviewStatus || 'PENDING').toUpperCase() === reviewFilter;
+      const matchesQuery =
+        query === '' ||
+        pair.studentA.toLowerCase().includes(query) ||
+        pair.studentB.toLowerCase().includes(query) ||
+        String(pair.submissionAId).includes(query) ||
+        String(pair.submissionBId).includes(query);
+      return meetsThreshold && matchesReview && matchesQuery;
     });
-  }, [pairs, threshold, searchQuery]);
+  }, [pairs, threshold, reviewFilter, searchQuery]);
 
-  const highRiskCount = useMemo(
-    () => pairs.filter((p) => (Number(p.similarityPercent) || 0) >= 75).length,
-    [pairs]
-  );
+  const handleReviewUpdated = (subAId, subBId, status, notes) => {
+    setPairs((prev) =>
+      prev.map((p) =>
+        p.submissionAId === subAId && p.submissionBId === subBId
+          ? { ...p, reviewStatus: status, reviewNotes: notes }
+          : p
+      )
+    );
+  };
+
+  const handleExportCsv = () => {
+    const headers = ['SubmissionA', 'StudentA', 'SubmissionB', 'StudentB', 'Language', 'Similarity%', 'Status', 'Notes'];
+    const lines = [
+      headers.join(','),
+      ...filteredPairs.map((p) =>
+        [
+          p.submissionAId,
+          `"${String(p.studentA).replaceAll('"', '""')}"`,
+          p.submissionBId,
+          `"${String(p.studentB).replaceAll('"', '""')}"`,
+          p.language || '',
+          p.similarityPercent,
+          p.reviewStatus || 'PENDING',
+          `"${String(p.reviewNotes || '').replaceAll('"', '""')}"`,
+        ].join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `plagiarism-problem-${selectedProblemId}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="mx-auto max-w-7xl space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-text-primary">
-            Plagiarism Detection Report
-          </h2>
+          <h2 className="text-lg font-semibold text-text-primary">Plagiarism Detection</h2>
           <p className="text-sm text-text-secondary">
-            Filter flagged submission pairs by problem, student, and similarity threshold.
+            Winnowing k-gram fingerprint analysis with boilerplate filtering and line-level diff inspection.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRefresh}
-          disabled={loading}
-          className="inline-flex items-center gap-2 self-start rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card-hover disabled:opacity-50 sm:self-auto"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          Refresh Report
-        </button>
-      </div>
-
-      <div
-        role="note"
-        className="flex items-start gap-2.5 rounded-xl border border-accent/25 bg-accent-muted/30 px-4 py-3 text-xs text-text-secondary"
-      >
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-        <p>
-          <strong className="text-text-primary">Review Indicator Only:</strong>{' '}
-          Similarity percentages highlight matching structure for instructor inspection and are not automatic proof of plagiarism.
-        </p>
-      </div>
-
-      {fallbackReason ? (
-        <div
-          role="status"
-          className="flex flex-col gap-3 rounded-xl border border-warning/30 bg-warning-muted/40 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div className="flex items-start gap-2.5 sm:items-center">
-            <AlertTriangle
-              className="mt-0.5 h-4 w-4 shrink-0 text-warning sm:mt-0"
-              aria-hidden="true"
-            />
-            <p className="text-text-primary">
-              <strong className="text-warning">Mock Report Active:</strong>{' '}
-              {fallbackReason} Showing sample pairs for Problem #{selectedProblemId}.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleRefresh}
-            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-warning/40 bg-card px-3 py-1.5 font-medium text-text-primary hover:bg-card-hover sm:self-auto"
-          >
-            <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            Retry Live API
-          </button>
-        </div>
-      ) : null}
-
-      {/* Filter Toolbar */}
-      <div className="grid grid-cols-1 gap-4 rounded-xl border border-border-subtle bg-card p-4 lg:grid-cols-12 lg:items-end">
-        <div className="lg:col-span-4">
-          <label
-            htmlFor="plagiarism-problem-select"
-            className="mb-1.5 block text-xs font-medium text-text-secondary"
-          >
-            Problem
-          </label>
+        <div className="flex flex-wrap items-center gap-2">
           <select
-            id="plagiarism-problem-select"
             value={selectedProblemId}
-            onChange={(e) => handleProblemChange(e.target.value)}
-            className="w-full rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm text-text-primary focus:border-accent focus:outline-none"
+            onChange={(e) => setSearchParams({ problemId: e.target.value })}
+            aria-label="Select problem"
+            className="h-9 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary"
           >
-            {problems.map((problem) => (
-              <option key={problem.id} value={String(problem.id)}>
-                #{problem.id} — {problem.title} ({problem.difficulty})
+            {problems.map((p) => (
+              <option key={p.id} value={String(p.id)}>
+                #{p.id} — {p.title}
               </option>
             ))}
           </select>
-        </div>
 
-        <div className="lg:col-span-4">
-          <label
-            htmlFor="plagiarism-search"
-            className="mb-1.5 block text-xs font-medium text-text-secondary"
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredPairs.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary hover:bg-card-hover disabled:opacity-40"
           >
-            Search Student or Submission ID
-          </label>
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-muted"
-              aria-hidden="true"
-            />
-            <input
-              id="plagiarism-search"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="e.g. Alice or 42"
-              className="w-full rounded-lg border border-border-subtle bg-surface py-2 pr-9 pl-9 text-sm text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
-            />
-            {searchQuery ? (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-text-muted hover:text-text-primary"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setReloadTick((t) => t + 1)}
+            disabled={loading}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary hover:bg-card-hover"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {isMockReport ? (
+        <div className="flex items-center gap-2 rounded-xl border border-warning/30 bg-warning-muted/40 px-4 py-2.5 text-xs text-text-primary">
+          <AlertTriangle className="h-4 w-4 text-warning" />
+          <span>Demo mode: showing simulated plagiarism report.</span>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-card p-3.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative flex-1 lg:max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter by student or ID..."
+            className="h-8 w-full rounded-lg border border-border-subtle bg-canvas pr-7 pl-8 text-xs text-text-primary"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute top-1/2 right-2 -translate-y-1/2 text-text-muted"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
         </div>
 
-        <div className="space-y-2 lg:col-span-4">
-          <div className="flex items-center justify-between text-xs">
-            <label
-              htmlFor="similarity-threshold"
-              className="inline-flex items-center gap-1.5 font-medium text-text-secondary"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-              <span>Min Similarity Threshold</span>
-            </label>
-            <span className="font-mono font-semibold text-text-primary tabular-nums">
-              {threshold}%+
-            </span>
-          </div>
-          <input
-            id="similarity-threshold"
-            type="range"
-            min="0"
-            max="100"
-            step="5"
-            value={threshold}
-            onChange={(e) => setThreshold(Number(e.target.value))}
-            className="w-full accent-accent"
-          />
-          <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5 text-xs">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-text-muted" />
+            <span className="text-text-secondary">Min:</span>
             {THRESHOLD_PRESETS.map((preset) => (
               <button
                 key={preset}
                 type="button"
                 onClick={() => setThreshold(preset)}
-                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${threshold === preset
-                    ? 'border-accent bg-accent text-white'
-                    : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
-                  }`}
+                className={`rounded-md px-2 py-1 text-xs font-medium ${
+                  threshold === preset
+                    ? 'bg-accent text-white'
+                    : 'bg-surface text-text-secondary hover:text-text-primary'
+                }`}
               >
-                {preset === 0 ? 'All' : `${preset}%+`}
+                {preset}%
               </button>
             ))}
           </div>
-        </div>
-      </div>
 
-      {/* Summary Strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-border-subtle bg-card px-4 py-3">
-          <p className="text-xs text-text-secondary">Total Reported Pairs</p>
-          <p className="mt-1 text-xl font-bold text-text-primary tabular-nums">
-            {pairs.length}
-          </p>
-        </div>
-        <div className="rounded-xl border border-border-subtle bg-card px-4 py-3">
-          <p className="text-xs text-text-secondary">Matching Filters</p>
-          <p className="mt-1 text-xl font-bold text-accent tabular-nums">
-            {filteredPairs.length}
-          </p>
-        </div>
-        <div className="rounded-xl border border-border-subtle bg-card px-4 py-3">
-          <p className="text-xs text-text-secondary">High Similarity (75%+)</p>
-          <p className="mt-1 text-xl font-bold text-danger tabular-nums">
-            {highRiskCount}
-          </p>
+          <select
+            value={reviewFilter}
+            onChange={(e) => setReviewFilter(e.target.value)}
+            aria-label="Filter by review status"
+            className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary"
+          >
+            {REVIEW_FILTERS.map((rf) => (
+              <option key={rf} value={rf}>
+                Review: {rf}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
       {loading ? (
-        <LoadingSkeleton rows={5} label="Loading plagiarism report" />
+        <LoadingSkeleton lines={6} />
       ) : error ? (
-        <div className="space-y-3">
-          <ErrorState
-            title="Could not load plagiarism report"
-            message={error}
-            onRetry={handleRefresh}
-          />
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={handleLoadMockFallback}
-              className="rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-secondary hover:bg-card-hover hover:text-text-primary"
-            >
-              Load Sample Mock Report
-            </button>
-          </div>
-        </div>
-      ) : pairs.length === 0 ? (
+        <ErrorState
+          title="Could not load plagiarism report"
+          message={error}
+          onRetry={() => setReloadTick((t) => t + 1)}
+        />
+      ) : filteredPairs.length === 0 ? (
         <EmptyState
-          title="No flagged pairs for this problem"
-          description={`No submission pairs were reported for Problem #${selectedProblemId}.`}
+          title="No flagged pairs match filters"
+          description="Lower the similarity threshold or select another problem."
         />
       ) : (
         <div className="space-y-5">
-          <SimilarityMatrix
-            pairs={pairs}
-            threshold={threshold}
+          <FlaggedPairsTable
+            pairs={filteredPairs}
             selectedPair={selectedPair}
             onSelectPair={setSelectedPair}
           />
-
-          {filteredPairs.length === 0 ? (
-            <EmptyState
-              icon={Search}
-              title="No pairs match current filters"
-              description={`Try lowering the similarity threshold (currently ${threshold}%+) or clearing your search query.`}
-              action={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setThreshold(0);
-                    setSearchQuery('');
-                  }}
-                  className="rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover"
-                >
-                  Reset Filters
-                </button>
-              }
-            />
-          ) : (
-            <FlaggedPairsTable
-              pairs={filteredPairs}
-              selectedPair={selectedPair}
-              onSelectPair={setSelectedPair}
-            />
-          )}
-
           <CodeComparison
+            problemId={selectedProblemId}
             pair={selectedPair}
-            isMockReport={Boolean(fallbackReason)}
+            isMockReport={isMockReport}
+            onReviewUpdated={handleReviewUpdated}
           />
+          <SimilarityMatrix pairs={filteredPairs} onSelectPair={setSelectedPair} />
         </div>
       )}
     </div>

@@ -1,11 +1,13 @@
-import { AlertTriangle, RefreshCw, Search, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import ProblemsTable from '../components/ProblemsTable';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import { MOCK_PROBLEMS } from '../data/mockProblems';
-import { getProblems } from '../services/api';
+import { getProblems, IS_DEMO_MODE } from '../services/api';
 
 const DIFFICULTIES = ['ALL', 'EASY', 'MEDIUM', 'HARD'];
+const STATUS_FILTERS = ['ALL', 'SOLVED', 'UNSOLVED'];
+const DIFFICULTY_RANK = { EASY: 1, MEDIUM: 2, HARD: 3 };
 
 export default function Problems() {
   const [problems, setProblems] = useState([]);
@@ -16,6 +18,9 @@ export default function Problems() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDifficulty, setSelectedDifficulty] = useState('ALL');
+  const [selectedTag, setSelectedTag] = useState('ALL');
+  const [selectedStatus, setSelectedStatus] = useState('ALL');
+  const [sortBy, setSortBy] = useState('id');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -30,7 +35,7 @@ export default function Problems() {
       .catch((err) => {
         if (err?.name === 'AbortError' || controller.signal.aborted) return;
 
-        if (err?.isNetworkError) {
+        if (err?.isNetworkError && IS_DEMO_MODE) {
           setProblems(MOCK_PROBLEMS);
           setUsingMockData(true);
           setError(null);
@@ -56,11 +61,21 @@ export default function Problems() {
     setReloadTick((prev) => prev + 1);
   };
 
-  const handleUseMockFallback = () => {
-    setError(null);
-    setProblems(MOCK_PROBLEMS);
-    setUsingMockData(true);
-  };
+  const allTags = useMemo(() => {
+    const set = new Set();
+    for (const p of problems) {
+      if (Array.isArray(p.tags)) {
+        p.tags.forEach((t) => set.add(t));
+      }
+    }
+    return ['ALL', ...Array.from(set).sort()];
+  }, [problems]);
+
+  const progress = useMemo(() => {
+    const solved = problems.filter((p) => p.userStatus === 'SOLVED').length;
+    const attempted = problems.filter((p) => p.userStatus === 'ATTEMPTED').length;
+    return { solved, attempted, total: problems.length };
+  }, [problems]);
 
   const difficultyCounts = useMemo(() => {
     const counts = { ALL: problems.length, EASY: 0, MEDIUM: 0, HARD: 0 };
@@ -73,32 +88,58 @@ export default function Problems() {
 
   const filteredProblems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return problems.filter((problem) => {
+    const list = problems.filter((problem) => {
       const matchesDifficulty =
         selectedDifficulty === 'ALL' ||
         String(problem.difficulty).toUpperCase() === selectedDifficulty;
+      const matchesTag =
+        selectedTag === 'ALL' ||
+        (Array.isArray(problem.tags) && problem.tags.includes(selectedTag));
+      const matchesStatus =
+        selectedStatus === 'ALL' ||
+        (selectedStatus === 'SOLVED'
+          ? problem.userStatus === 'SOLVED'
+          : problem.userStatus !== 'SOLVED');
       const matchesSearch =
-        query === '' || String(problem.title).toLowerCase().includes(query);
-      return matchesDifficulty && matchesSearch;
+        query === '' ||
+        String(problem.title).toLowerCase().includes(query) ||
+        (Array.isArray(problem.tags) &&
+          problem.tags.some((t) => t.toLowerCase().includes(query)));
+      return matchesDifficulty && matchesTag && matchesStatus && matchesSearch;
     });
-  }, [problems, searchQuery, selectedDifficulty]);
 
-  const hasActiveFilters = searchQuery.trim() !== '' || selectedDifficulty !== 'ALL';
+    return [...list].sort((a, b) => {
+      if (sortBy === 'title') return a.title.localeCompare(b.title);
+      if (sortBy === 'difficulty') {
+        return (DIFFICULTY_RANK[a.difficulty] ?? 9) - (DIFFICULTY_RANK[b.difficulty] ?? 9);
+      }
+      if (sortBy === 'acceptance') {
+        return (b.acceptanceRate ?? 0) - (a.acceptanceRate ?? 0);
+      }
+      return Number(a.id) - Number(b.id);
+    });
+  }, [problems, searchQuery, selectedDifficulty, selectedTag, selectedStatus, sortBy]);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    selectedDifficulty !== 'ALL' ||
+    selectedTag !== 'ALL' ||
+    selectedStatus !== 'ALL';
 
   const clearFilters = () => {
     setSearchQuery('');
     setSelectedDifficulty('ALL');
+    setSelectedTag('ALL');
+    setSelectedStatus('ALL');
   };
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-text-primary">
-            Problem Set
-          </h2>
+          <h2 className="text-lg font-semibold text-text-primary">Problem Set</h2>
           <p className="text-sm text-text-secondary">
-            Select a problem to open the coding workspace and submit Java or C solutions.
+            Select a problem to open the IDE and submit Java 21, C, or Python 3 solutions.
           </p>
         </div>
 
@@ -116,148 +157,188 @@ export default function Problems() {
         </button>
       </div>
 
+      {!loading && problems.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-subtle bg-card px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-1.5 font-medium text-text-primary">
+              <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />
+              <span>
+                {progress.solved} / {progress.total} Solved
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-text-secondary">
+              <CircleDot className="h-4 w-4 text-warning" aria-hidden="true" />
+              <span>{progress.attempted} Attempted</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="h-2 w-36 overflow-hidden rounded-full bg-canvas">
+              <div
+                className="h-full rounded-full bg-success transition-all"
+                style={{
+                  width: `${progress.total > 0 ? (progress.solved / progress.total) * 100 : 0}%`,
+                }}
+              />
+            </div>
+            <span className="font-mono text-[11px] text-text-secondary tabular-nums">
+              {progress.total > 0 ? Math.round((progress.solved / progress.total) * 100) : 0}%
+            </span>
+          </div>
+        </div>
+      ) : null}
+
       {usingMockData ? (
         <div
           role="status"
-          className="flex flex-col gap-3 rounded-xl border border-warning/30 bg-warning-muted/40 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning-muted/40 px-4 py-3 text-xs"
         >
-          <div className="flex items-start gap-2.5 sm:items-center">
-            <AlertTriangle
-              className="mt-0.5 h-4 w-4 shrink-0 text-warning sm:mt-0"
-              aria-hidden="true"
-            />
-            <p className="text-text-primary">
-              <span className="font-semibold text-warning">Offline Mock Data:</span>{' '}
-              Backend API is unreachable. Showing sample problems for frontend preview.
-            </p>
+          <div className="flex items-center gap-2.5 text-text-primary">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+            <span>Demo mode: displaying offline sample problems.</span>
           </div>
           <button
             type="button"
             onClick={handleRefresh}
-            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-warning/40 bg-card px-3 py-1.5 font-medium text-text-primary transition-colors hover:bg-card-hover sm:self-auto"
+            className="rounded-md border border-warning/40 bg-card px-2.5 py-1 font-medium text-text-primary hover:bg-card-hover"
           >
-            <RefreshCw className="h-3 w-3" aria-hidden="true" />
-            Retry Live API
+            Reconnect
           </button>
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-card p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative flex-1 lg:max-w-md">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-muted"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search problems by title..."
-            aria-label="Search problems by title"
-            className="w-full rounded-lg border border-border-subtle bg-surface py-2 pr-9 pl-9 text-sm text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
-          />
-          {searchQuery ? (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search query"
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-text-muted hover:text-text-primary"
+      <div className="space-y-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative flex-1 lg:max-w-sm">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-text-muted"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search problems or tags..."
+              aria-label="Search problems"
+              className="h-9 w-full rounded-lg border border-border-subtle bg-card pr-8 pl-9 text-sm text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-text-muted hover:text-text-primary"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by difficulty">
+              {DIFFICULTIES.map((diff) => {
+                const active = selectedDifficulty === diff;
+                return (
+                  <button
+                    key={diff}
+                    type="button"
+                    onClick={() => setSelectedDifficulty(diff)}
+                    aria-pressed={active}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-accent bg-accent-muted text-accent'
+                        : 'border-border-subtle bg-card text-text-secondary hover:bg-card-hover hover:text-text-primary'
+                    }`}
+                  >
+                    {diff} ({difficultyCounts[diff] ?? 0})
+                  </button>
+                );
+              })}
+            </div>
+
+            <select
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              aria-label="Filter by status"
+              className="h-8 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-text-primary"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          ) : null}
+              {STATUS_FILTERS.map((st) => (
+                <option key={st} value={st}>
+                  Status: {st}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              aria-label="Sort problems"
+              className="h-8 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-text-primary"
+            >
+              <option value="id">Sort: ID</option>
+              <option value="title">Sort: Title</option>
+              <option value="difficulty">Sort: Difficulty</option>
+              <option value="acceptance">Sort: Acceptance</option>
+            </select>
+          </div>
         </div>
 
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="Filter by difficulty"
-        >
-          {DIFFICULTIES.map((difficulty) => {
-            const active = selectedDifficulty === difficulty;
-            return (
+        {allTags.length > 1 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {allTags.map((tag) => (
               <button
-                key={difficulty}
+                key={tag}
                 type="button"
-                onClick={() => setSelectedDifficulty(difficulty)}
-                aria-pressed={active}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? 'border-accent bg-accent text-white'
-                    : 'border-border-subtle bg-surface text-text-secondary hover:bg-card-hover hover:text-text-primary'
+                onClick={() => setSelectedTag(tag)}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  selectedTag === tag
+                    ? 'border-accent bg-accent-muted text-accent'
+                    : 'border-border-subtle bg-surface text-text-secondary hover:text-text-primary'
                 }`}
               >
-                <span>{difficulty === 'ALL' ? 'All' : difficulty}</span>
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] tabular-nums ${
-                    active ? 'bg-white/20 text-white' : 'bg-card text-text-muted'
-                  }`}
-                >
-                  {difficultyCounts[difficulty]}
-                </span>
+                {tag === 'ALL' ? 'All Tags' : tag}
               </button>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {loading ? (
-        <LoadingSkeleton rows={6} label="Loading problems" />
+        <LoadingSkeleton lines={5} />
       ) : error ? (
-        <div className="space-y-3">
-          <ErrorState
-            title="Could not load problems"
-            message={error}
-            onRetry={handleRefresh}
-          />
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={handleUseMockFallback}
-              className="rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-card-hover hover:text-text-primary"
-            >
-              Load Sample Mock Problems
-            </button>
-          </div>
-        </div>
+        <ErrorState title="Could not load problems" message={error} onRetry={handleRefresh} />
       ) : problems.length === 0 ? (
         <EmptyState
           title="No problems available"
-          description="No programming problems have been returned by the server yet."
+          description="No coding problems have been published yet."
           action={
             <button
               type="button"
-              onClick={handleUseMockFallback}
-              className="rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card-hover"
+              onClick={handleRefresh}
+              className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-hover"
             >
-              Load Sample Mock Problems
+              Refresh Problems
             </button>
           }
         />
       ) : filteredProblems.length === 0 ? (
         <EmptyState
-          icon={Search}
           title="No matching problems"
-          description={`No problems matched "${searchQuery || selectedDifficulty}".`}
+          description="Try clearing your search query or switching difficulty/tag filters."
           action={
             hasActiveFilters ? (
               <button
                 type="button"
                 onClick={clearFilters}
-                className="rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-primary hover:bg-card-hover"
               >
-                Clear filters
+                Clear Filters
               </button>
             ) : null
           }
         />
       ) : (
-        <div className="space-y-2.5">
-          <p className="text-xs text-text-secondary tabular-nums">
-            Showing {filteredProblems.length} of {problems.length} problems
-          </p>
-          <ProblemsTable problems={filteredProblems} />
-        </div>
+        <ProblemsTable problems={filteredProblems} />
       )}
     </div>
   );

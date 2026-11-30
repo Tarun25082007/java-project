@@ -5,6 +5,10 @@ public record PlagiarismPairResponse(
         Long submissionBId,
         String studentA,
         String studentB,
-        Double similarityPercent
+        String language,
+        Double similarityPercent,
+        String reviewStatus,
+        String reviewNotes,
+        Integer matchedLineCount
 ) {
 }

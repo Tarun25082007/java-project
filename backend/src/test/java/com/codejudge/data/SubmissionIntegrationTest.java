@@ -1,5 +1,8 @@
 package com.codejudge.data;
 
+import com.codejudge.auth.JwtService;
+import com.codejudge.auth.User;
+import com.codejudge.auth.UserRepository;
 import com.codejudge.data.model.Problem;
 import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
@@ -13,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,8 +37,24 @@ class SubmissionIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private JwtService jwtService;
+
     @Test
     void submitAndPoll_realAsyncJudge_completesWithAcceptedAndMaskedHiddenOutput() throws Exception {
+        User student = userRepository.findByEmailIgnoreCase("integration_student@example.com")
+                .orElseGet(() -> userRepository.save(User.builder()
+                        .username("integration_student")
+                        .email("integration_student@example.com")
+                        .passwordHash("hash")
+                        .displayName("IntegrationStudent")
+                        .role("STUDENT")
+                        .createdAt(LocalDateTime.now())
+                        .build()));
+        String token = jwtService.generateAccessToken(student);
         Problem problem = Problem.builder()
                 .title("Echo Number")
                 .description("Read an integer and print it.")
@@ -65,6 +85,7 @@ class SubmissionIntegrationTest {
                 savedProblem.getId(), "IntegrationStudent", "JAVA", sourceCode));
 
         MvcResult createResult = mockMvc.perform(post("/api/submissions")
+                        .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isCreated())
@@ -77,7 +98,8 @@ class SubmissionIntegrationTest {
         JsonNode finalJson = null;
         long deadline = System.currentTimeMillis() + 15_000L;
         while (System.currentTimeMillis() < deadline) {
-            MvcResult pollResult = mockMvc.perform(get("/api/submissions/" + submissionId))
+            MvcResult pollResult = mockMvc.perform(get("/api/submissions/" + submissionId)
+                            .header("Authorization", "Bearer " + token))
                     .andExpect(status().isOk())
                     .andReturn();
             JsonNode candidate = objectMapper.readTree(pollResult.getResponse().getContentAsString());

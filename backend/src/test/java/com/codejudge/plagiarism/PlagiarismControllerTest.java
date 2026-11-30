@@ -1,9 +1,12 @@
 package com.codejudge.plagiarism;
 
+import com.codejudge.auth.JwtService;
+import com.codejudge.auth.UserRepository;
 import com.codejudge.common.dto.PlagiarismPairResponse;
 import com.codejudge.data.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -16,6 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(PlagiarismController.class)
+@AutoConfigureMockMvc(addFilters = false)
 class PlagiarismControllerTest {
 
     @Autowired
@@ -24,10 +28,17 @@ class PlagiarismControllerTest {
     @MockitoBean
     private PlagiarismService plagiarismService;
 
+    @MockitoBean
+    private JwtService jwtService;
+
+    @MockitoBean
+    private UserRepository userRepository;
+
     @Test
     void getPlagiarismReport_returns200AndPairs() throws Exception {
-        PlagiarismPairResponse pair = new PlagiarismPairResponse(10L, 11L, "Alice", "Bob", 92.5);
-        when(plagiarismService.analyzeProblem(1L)).thenReturn(List.of(pair));
+        PlagiarismPairResponse pair = new PlagiarismPairResponse(
+                10L, 11L, "Alice", "Bob", "JAVA", 92.5, "PENDING", null, 8);
+        when(plagiarismService.analyzeProblem(1L, false)).thenReturn(List.of(pair));
 
         mockMvc.perform(get("/api/problems/1/plagiarism"))
                 .andExpect(status().isOk())
@@ -41,7 +52,7 @@ class PlagiarismControllerTest {
 
     @Test
     void getPlagiarismReport_missingProblem_returns404() throws Exception {
-        when(plagiarismService.analyzeProblem(999L))
+        when(plagiarismService.analyzeProblem(999L, false))
                 .thenThrow(new ResourceNotFoundException("Problem not found with id: 999"));
 
         mockMvc.perform(get("/api/problems/999/plagiarism"))

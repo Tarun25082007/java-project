@@ -178,7 +178,7 @@ class SubmissionServiceTest {
                 .testCaseResults(new ArrayList<>())
                 .build();
 
-        when(submissionRepository.findById(42L)).thenReturn(Optional.of(submission));
+        when(submissionRepository.findByIdWithResults(42L)).thenReturn(Optional.of(submission));
 
         SubmissionResultResponse response = submissionService.getSubmissionResult(42L);
 
@@ -192,7 +192,7 @@ class SubmissionServiceTest {
 
     @Test
     void getSubmissionResult_notFound_throwsResourceNotFound() {
-        when(submissionRepository.findById(999L)).thenReturn(Optional.empty());
+        when(submissionRepository.findByIdWithResults(999L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> submissionService.getSubmissionResult(999L));
     }

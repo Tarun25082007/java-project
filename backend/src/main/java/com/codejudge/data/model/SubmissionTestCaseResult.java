@@ -36,4 +36,8 @@ public class SubmissionTestCaseResult {
     @Lob
     @Column(columnDefinition = "TEXT")
     private String expectedOutput;
+
+    @Column(nullable = false)
+    @Builder.Default
+    private boolean sample = false;
 }

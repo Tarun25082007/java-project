@@ -1,0 +1,400 @@
+import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import rehypeKatex from 'rehype-katex';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import { toast } from 'sonner';
+import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
+import { LoadingSkeleton } from '../components/StatusState';
+import {
+  createProblem,
+  deleteProblem,
+  getAdminProblemById,
+  updateProblem,
+} from '../services/api';
+import { CODE_TEMPLATES } from '../utils/codeTemplates';
+
+export default function ProblemEditor() {
+  const { id } = useParams();
+  const isEdit = Boolean(id);
+  const navigate = useNavigate();
+
+  const [loading, setLoading] = useState(isEdit);
+  const [saving, setSaving] = useState(false);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [activeStarterLang, setActiveStarterLang] = useState('JAVA');
+
+  const [form, setForm] = useState({
+    title: '',
+    description: '',
+    difficulty: 'EASY',
+    timeLimitMs: 2000,
+    memoryLimitMb: 256,
+    tagsText: '',
+    constraints: '',
+    starterCode: { ...CODE_TEMPLATES },
+    testCases: [{ id: null, input: '', expectedOutput: '', sample: true }],
+  });
+
+  useEffect(() => {
+    if (!isEdit) return;
+    let active = true;
+    (async () => {
+      try {
+        const data = await getAdminProblemById(id);
+        if (!active) return;
+        setForm({
+          title: data.title || '',
+          description: data.description || '',
+          difficulty: data.difficulty || 'EASY',
+          timeLimitMs: data.timeLimitMs ?? 2000,
+          memoryLimitMb: data.memoryLimitMb ?? 256,
+          tagsText: Array.isArray(data.tags) ? data.tags.join(', ') : '',
+          constraints: data.constraints || '',
+          starterCode: { ...CODE_TEMPLATES, ...(data.starterCode || {}) },
+          testCases:
+            Array.isArray(data.testCases) && data.testCases.length > 0
+              ? data.testCases
+              : [{ id: null, input: '', expectedOutput: '', sample: true }],
+        });
+      } catch (err) {
+        toast.error(err?.message || 'Failed to load problem details');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [id, isEdit]);
+
+  const handleAddTestCase = () => {
+    setForm((f) => ({
+      ...f,
+      testCases: [...f.testCases, { id: null, input: '', expectedOutput: '', sample: false }],
+    }));
+  };
+
+  const handleRemoveTestCase = (index) => {
+    setForm((f) => ({
+      ...f,
+      testCases: f.testCases.filter((_, idx) => idx !== index),
+    }));
+  };
+
+  const handleTestCaseChange = (index, field, value) => {
+    setForm((f) => ({
+      ...f,
+      testCases: f.testCases.map((tc, idx) => (idx === index ? { ...tc, [field]: value } : tc)),
+    }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload = {
+        title: form.title.trim(),
+        description: form.description,
+        difficulty: form.difficulty,
+        timeLimitMs: Number(form.timeLimitMs),
+        memoryLimitMb: Number(form.memoryLimitMb),
+        tags: form.tagsText
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        constraints: form.constraints,
+        starterCode: form.starterCode,
+        testCases: form.testCases.map((tc) => ({
+          ...(tc.id ? { id: tc.id } : {}),
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          sample: Boolean(tc.sample),
+        })),
+      };
+
+      if (isEdit) {
+        await updateProblem(id, payload);
+        toast.success('Problem updated');
+      } else {
+        const created = await createProblem(payload);
+        toast.success(`Created problem #${created.id}`);
+        navigate(`/instructor/problems/${created.id}/edit`, { replace: true });
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to save problem');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!isEdit) return;
+    if (!window.confirm('Delete this problem permanently?')) return;
+    try {
+      await deleteProblem(id);
+      toast.success('Problem deleted');
+      navigate('/instructor', { replace: true });
+    } catch (err) {
+      toast.error(err?.message || 'Delete failed');
+    }
+  };
+
+  if (loading) {
+    return <LoadingSkeleton lines={8} />;
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="mx-auto max-w-5xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            to="/instructor"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-1.5 text-xs font-medium text-text-secondary hover:text-text-primary"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Instructor Hub
+          </Link>
+          <h2 className="text-lg font-semibold text-text-primary">
+            {isEdit ? `Edit Problem #${id}` : 'Create New Problem'}
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isEdit ? (
+            <button
+              type="button"
+              onClick={handleDelete}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-muted/30 px-3 py-2 text-xs font-medium text-danger hover:bg-danger-muted/60"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </button>
+          ) : null}
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {saving ? 'Saving...' : isEdit ? 'Save Changes' : 'Publish Problem'}
+          </button>
+        </div>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Problem Metadata</CardTitle>
+        </CardHeader>
+        <CardBody className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Title</label>
+            <input
+              type="text"
+              required
+              value={form.title}
+              onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-sm text-text-primary focus:border-accent focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Difficulty</label>
+            <select
+              value={form.difficulty}
+              onChange={(e) => setForm((f) => ({ ...f, difficulty: e.target.value }))}
+              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
+            >
+              <option value="EASY">EASY</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="HARD">HARD</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Tags (comma-separated)</label>
+            <input
+              type="text"
+              value={form.tagsText}
+              onChange={(e) => setForm((f) => ({ ...f, tagsText: e.target.value }))}
+              placeholder="arrays, dp, graphs"
+              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary focus:border-accent focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Time Limit (ms)</label>
+            <input
+              type="number"
+              min="100"
+              max="15000"
+              value={form.timeLimitMs}
+              onChange={(e) => setForm((f) => ({ ...f, timeLimitMs: e.target.value }))}
+              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Memory Limit (MB)</label>
+            <input
+              type="number"
+              min="16"
+              max="1024"
+              value={form.memoryLimitMb}
+              onChange={(e) => setForm((f) => ({ ...f, memoryLimitMb: e.target.value }))}
+              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Constraints (Markdown / KaTeX)</label>
+            <input
+              type="text"
+              value={form.constraints}
+              onChange={(e) => setForm((f) => ({ ...f, constraints: e.target.value }))}
+              placeholder="- $1 \le n \le 10^5$"
+              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 font-mono text-xs text-text-primary"
+            />
+          </div>
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>Statement (Markdown + KaTeX)</CardTitle>
+          <button
+            type="button"
+            onClick={() => setPreviewMode((p) => !p)}
+            className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card-hover"
+          >
+            {previewMode ? 'Edit Markdown' : 'Preview'}
+          </button>
+        </CardHeader>
+        <CardBody>
+          {previewMode ? (
+            <div className="prose prose-invert min-h-40 max-w-none rounded-lg border border-border-subtle bg-canvas p-4 text-sm">
+              <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>
+                {form.description}
+              </ReactMarkdown>
+            </div>
+          ) : (
+            <textarea
+              required
+              rows={8}
+              value={form.description}
+              onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+              placeholder="Write the problem statement using Markdown and $KaTeX$ math..."
+              className="w-full rounded-lg border border-border-subtle bg-canvas p-3 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
+            />
+          )}
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>Starter Templates</CardTitle>
+          <div className="flex gap-1">
+            {['JAVA', 'C', 'PYTHON'].map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => setActiveStarterLang(lang)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                  activeStarterLang === lang
+                    ? 'bg-accent text-white'
+                    : 'bg-surface text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                {lang}
+              </button>
+            ))}
+          </div>
+        </CardHeader>
+        <CardBody>
+          <textarea
+            rows={7}
+            value={form.starterCode[activeStarterLang] || ''}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                starterCode: { ...f.starterCode, [activeStarterLang]: e.target.value },
+              }))
+            }
+            className="w-full rounded-lg border border-border-subtle bg-canvas p-3 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
+          />
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>Test Cases ({form.testCases.length})</CardTitle>
+          <button
+            type="button"
+            onClick={handleAddTestCase}
+            className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card-hover"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Case
+          </button>
+        </CardHeader>
+        <CardBody className="space-y-3">
+          {form.testCases.map((tc, index) => (
+            <div
+              key={tc.id ?? `new-${index}`}
+              className="space-y-2 rounded-xl border border-border-subtle bg-surface p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs font-semibold text-text-primary">
+                    Case #{index + 1} {tc.id ? `(ID ${tc.id})` : '(New)'}
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(tc.sample)}
+                      onChange={(e) => handleTestCaseChange(index, 'sample', e.target.checked)}
+                      className="accent-accent"
+                    />
+                    <span>Sample (Visible to Students)</span>
+                  </label>
+                </div>
+                {form.testCases.length > 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveTestCase(index)}
+                    className="text-xs text-danger hover:underline"
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] uppercase text-text-muted">Input</label>
+                  <textarea
+                    rows={3}
+                    value={tc.input}
+                    onChange={(e) => handleTestCaseChange(index, 'input', e.target.value)}
+                    className="w-full rounded-lg border border-border-subtle bg-canvas p-2 font-mono text-xs text-text-primary"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] uppercase text-text-muted">Expected Output</label>
+                  <textarea
+                    rows={3}
+                    value={tc.expectedOutput}
+                    onChange={(e) => handleTestCaseChange(index, 'expectedOutput', e.target.value)}
+                    className="w-full rounded-lg border border-border-subtle bg-canvas p-2 font-mono text-xs text-success"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </CardBody>
+      </Card>
+    </form>
+  );
+}

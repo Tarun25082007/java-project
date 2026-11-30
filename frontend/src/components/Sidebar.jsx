@@ -1,15 +1,17 @@
 import {
   Code2,
   FileCode2,
+  FilePlus2,
   GitCompareArrows,
   History,
   ListChecks,
   ShieldAlert,
+  Trophy,
   X,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { ROLES, useRole } from '../context/roleUtils';
+import { useAuth } from '../context/AuthContext';
 
 function getWorkspaceNavTarget() {
   try {
@@ -23,21 +25,45 @@ function getWorkspaceNavTarget() {
   return '/problems';
 }
 
-const INSTRUCTOR_NAV = [
-  { to: '/instructor', label: 'Instructor Hub', icon: ShieldAlert, end: true },
-  { to: '/instructor/plagiarism', label: 'Plagiarism Detection', icon: GitCompareArrows },
-];
-
 function SidebarNavContent({ onNavigate }) {
-  const { role } = useRole();
+  const { isInstructor, user } = useAuth();
   const { pathname } = useLocation();
-  const studentNav = [
+
+  const coreNav = [
     { to: '/problems', label: 'Problems', icon: ListChecks },
     { to: getWorkspaceNavTarget(), label: 'Coding Workspace', icon: Code2, matchPrefix: '/workspace' },
     { to: '/submissions', label: 'Submissions', icon: History },
+    { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
   ];
-  const navItems = role === ROLES.INSTRUCTOR ? INSTRUCTOR_NAV : studentNav;
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+
+  const instructorNav = [
+    { to: '/instructor', label: 'Instructor Hub', icon: ShieldAlert, end: true },
+    { to: '/instructor/problems/new', label: 'Problem Studio', icon: FilePlus2, matchPrefix: '/instructor/problems' },
+    { to: '/instructor/plagiarism', label: 'Plagiarism Detection', icon: GitCompareArrows },
+  ];
+
+  const renderLink = (item) => {
+    const Icon = item.icon;
+    return (
+      <NavLink
+        key={item.to}
+        to={item.to}
+        end={item.end}
+        onClick={onNavigate}
+        className={({ isActive }) => {
+          const active = item.matchPrefix ? pathname.startsWith(item.matchPrefix) : isActive;
+          return `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+            active
+              ? 'border border-accent/25 bg-accent-muted text-accent'
+              : 'border border-transparent text-text-secondary hover:bg-card hover:text-text-primary'
+          }`;
+        }}
+      >
+        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="truncate">{item.label}</span>
+      </NavLink>
+    );
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -46,56 +72,43 @@ function SidebarNavContent({ onNavigate }) {
           <FileCode2 className="h-4.5 w-4.5" aria-hidden="true" />
         </div>
         <div className="min-w-0">
-          <p className="truncate text-sm font-bold tracking-tight text-text-primary">
-            CodeJudge
-          </p>
+          <p className="truncate text-sm font-bold tracking-tight text-text-primary">CodeJudge</p>
           <p className="truncate text-[11px] font-medium text-text-secondary">
-            {role === ROLES.INSTRUCTOR ? 'Instructor Portal' : 'Competitive IDE'}
+            {isInstructor ? 'Instructor Studio' : 'Competitive IDE'}
           </p>
         </div>
       </div>
 
-      <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Main navigation">
-        <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-          {role === ROLES.INSTRUCTOR ? 'Integrity & Review' : 'Practice & Judge'}
-        </p>
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Main navigation">
+        <div className="space-y-1">
+          <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+            Practice &amp; Judge
+          </p>
+          {coreNav.map(renderLink)}
+        </div>
 
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              onClick={onNavigate}
-              className={({ isActive }) => {
-                const active = item.matchPrefix
-                  ? pathname.startsWith(item.matchPrefix)
-                  : isActive;
-                return `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                  active
-                    ? 'border border-accent/25 bg-accent-muted text-accent'
-                    : 'border border-transparent text-text-secondary hover:bg-card hover:text-text-primary'
-                }`;
-              }}
-            >
-              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{item.label}</span>
-            </NavLink>
-          );
-        })}
+        {isInstructor ? (
+          <div className="space-y-1">
+            <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+              Instructor &amp; Integrity
+            </p>
+            {instructorNav.map(renderLink)}
+          </div>
+        ) : null}
       </nav>
 
       <div className="border-t border-border-subtle p-4">
         <div className="rounded-lg border border-border-subtle bg-card/70 p-3 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-text-primary">Dev Environment</span>
-            <span className="rounded bg-warning-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-warning">
-              No Auth
+            <span className="truncate font-medium text-text-primary">
+              {user ? `@${user.username}` : 'Guest Mode'}
+            </span>
+            <span className="rounded bg-accent-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-accent">
+              {user ? user.role : 'PUBLIC'}
             </span>
           </div>
-          <p className="mt-1.5 truncate font-mono text-[11px] text-text-secondary" title={apiBaseUrl}>
-            API: {apiBaseUrl}
+          <p className="mt-1 truncate text-[11px] text-text-secondary">
+            {user ? user.email : 'Sign in to submit & track progress'}
           </p>
         </div>
       </div>

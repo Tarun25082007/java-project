@@ -32,6 +32,7 @@ public class SandboxJudgeService implements JudgeService {
     private static final Executor VIRTUAL_THREAD_RUNNER = runnable -> Thread.ofVirtual().start(runnable);
 
     private final JudgeProperties properties;
+    private final SandboxExecutor sandboxExecutor;
 
     public SandboxJudgeService() {
         this(new JudgeProperties());
@@ -39,7 +40,14 @@ public class SandboxJudgeService implements JudgeService {
 
     @Autowired
     public SandboxJudgeService(JudgeProperties properties) {
+        this(properties, "docker".equalsIgnoreCase(properties.getSandboxMode())
+                ? new DockerSandboxExecutor(properties.getDockerImage())
+                : new LocalProcessExecutor());
+    }
+
+    public SandboxJudgeService(JudgeProperties properties, SandboxExecutor sandboxExecutor) {
         this.properties = properties;
+        this.sandboxExecutor = sandboxExecutor;
     }
 
     @Override
@@ -99,7 +107,8 @@ public class SandboxJudgeService implements JudgeService {
 
             Optional<List<String>> compileCmd = runner.compileCommand();
             if (compileCmd.isPresent()) {
-                CompileOutcome compileOutcome = compile(tempDir, compileCmd.get(), runner.compilerMissingMessage());
+                CompileOutcome compileOutcome = compile(
+                        tempDir, compileCmd.get(), runner.compilerMissingMessage(), effectiveJavaMemoryMb);
                 if (!compileOutcome.success()) {
                     return new JudgeResult("COMPILATION_ERROR", 0L, compileOutcome.output(), List.of());
                 }
@@ -111,7 +120,7 @@ public class SandboxJudgeService implements JudgeService {
 
             for (int i = 0; i < cases.size(); i++) {
                 TestCaseOutcome outcome = runSingleTestCase(
-                        tempDir, runner, i + 1, cases.get(i), effectiveRunTimeoutMs);
+                        tempDir, runner, i + 1, cases.get(i), effectiveRunTimeoutMs, effectiveJavaMemoryMb);
                 outcomes.add(outcome);
                 totalTimeMs += outcome.executionTimeMs();
                 if (!outcome.passed() && "ACCEPTED".equals(overallVerdict)) {
@@ -139,8 +148,9 @@ public class SandboxJudgeService implements JudgeService {
         };
     }
 
-    private CompileOutcome compile(Path tempDir, List<String> compileCommand, String compilerMissingMessage) {
-        ProcessBuilder pb = new ProcessBuilder(compileCommand).directory(tempDir.toFile());
+    private CompileOutcome compile(
+            Path tempDir, List<String> compileCommand, String compilerMissingMessage, int memoryLimitMb) {
+        ProcessBuilder pb = sandboxExecutor.buildProcess(tempDir, compileCommand, memoryLimitMb);
         try {
             long compileTimeoutMs = Math.max(1000L, properties.getCompileTimeoutSeconds() * 1000L);
             ProcessResult result = executeProcess(pb, null, compileTimeoutMs);
@@ -167,11 +177,12 @@ public class SandboxJudgeService implements JudgeService {
     }
 
     private TestCaseOutcome runSingleTestCase(
-            Path tempDir, LanguageRunner runner, int index, TestCaseInput testCase, long timeoutMs) {
+            Path tempDir, LanguageRunner runner, int index, TestCaseInput testCase, long timeoutMs, int memoryLimitMb) {
         String input = testCase.input() == null ? "" : testCase.input();
         String expected = testCase.expectedOutput() == null ? "" : testCase.expectedOutput();
 
-        ProcessBuilder pb = runner.buildRunProcess(tempDir);
+        ProcessBuilder pb = sandboxExecutor.buildProcess(
+                tempDir, runner.buildRunProcess(tempDir).command(), memoryLimitMb);
         try {
             ProcessResult result = executeProcess(pb, input, timeoutMs);
 
@@ -190,6 +201,17 @@ public class SandboxJudgeService implements JudgeService {
             }
 
             String normalizedActual = OutputComparator.normalize(result.stdout());
+            boolean hasExpectedOutput = testCase.expectedOutput() != null;
+            if (!hasExpectedOutput) {
+                return new TestCaseOutcome(
+                        index,
+                        true,
+                        "ACCEPTED",
+                        result.elapsedMs(),
+                        OutputComparator.truncatePreview(normalizedActual),
+                        "");
+            }
+
             String normalizedExpected = OutputComparator.normalize(expected);
             boolean passed = normalizedActual.equals(normalizedExpected);
             String verdict = passed ? "ACCEPTED" : "WRONG_ANSWER";

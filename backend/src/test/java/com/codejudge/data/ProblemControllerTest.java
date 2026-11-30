@@ -1,5 +1,7 @@
 package com.codejudge.data;
 
+import com.codejudge.auth.JwtService;
+import com.codejudge.auth.UserRepository;
 import com.codejudge.common.dto.ProblemDetailResponse;
 import com.codejudge.common.dto.ProblemSummaryResponse;
 import com.codejudge.common.dto.TestCaseSampleResponse;
@@ -10,21 +12,25 @@ import com.codejudge.data.exception.ResourceNotFoundException;
 import com.codejudge.data.service.ProblemService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(ProblemController.class)
+@AutoConfigureMockMvc(addFilters = false)
 class ProblemControllerTest {
 
     @Autowired
@@ -33,10 +39,17 @@ class ProblemControllerTest {
     @MockitoBean
     private ProblemService problemService;
 
+    @MockitoBean
+    private JwtService jwtService;
+
+    @MockitoBean
+    private UserRepository userRepository;
+
     @Test
     void listProblems_returns200AndJsonArray() throws Exception {
-        ProblemSummaryResponse summary = new ProblemSummaryResponse(1L, "Target Sum", "EASY", 2000, 256);
-        when(problemService.getAllProblems()).thenReturn(List.of(summary));
+        ProblemSummaryResponse summary = new ProblemSummaryResponse(
+                1L, "Target Sum", "EASY", 2000, 256, List.of("arrays"), 50.0, 2L, "UNSOLVED");
+        when(problemService.getAllProblems(isNull(), isNull(), isNull(), isNull())).thenReturn(List.of(summary));
 
         mockMvc.perform(get("/api/problems"))
                 .andExpect(status().isOk())
@@ -50,16 +63,11 @@ class ProblemControllerTest {
     void getProblemDetails_returns200AndDetails() throws Exception {
         TestCaseSampleResponse sample = new TestCaseSampleResponse(1L, "4\n2 7 11 15\n9", "0 1");
         ProblemDetailResponse detail = new ProblemDetailResponse(
-                1L,
-                "Target Sum",
-                "Description test",
-                "EASY",
-                2000,
-                256,
-                List.of(sample)
+                1L, "Target Sum", "Description test", "EASY", 2000, 256,
+                List.of("arrays"), "", Map.of(), 50.0, "UNSOLVED", List.of(sample)
         );
 
-        when(problemService.getProblemById(1L)).thenReturn(detail);
+        when(problemService.getProblemById(1L, null)).thenReturn(detail);
 
         mockMvc.perform(get("/api/problems/1"))
                 .andExpect(status().isOk())
@@ -72,7 +80,8 @@ class ProblemControllerTest {
     @Test
     void createProblem_returns201Created() throws Exception {
         ProblemDetailResponse detail = new ProblemDetailResponse(
-                2L, "New Problem", "Desc", "MEDIUM", 2000, 256, List.of());
+                2L, "New Problem", "Desc", "MEDIUM", 2000, 256,
+                List.of(), "", Map.of(), 0.0, "UNSOLVED", List.of());
         when(problemService.createProblem(any(CreateProblemRequest.class))).thenReturn(detail);
 
         String body = """
@@ -96,7 +105,8 @@ class ProblemControllerTest {
     @Test
     void updateProblem_returns200Ok() throws Exception {
         ProblemDetailResponse detail = new ProblemDetailResponse(
-                1L, "Updated", "Desc", "HARD", 3000, 256, List.of());
+                1L, "Updated", "Desc", "HARD", 3000, 256,
+                List.of(), "", Map.of(), 0.0, "UNSOLVED", List.of());
         when(problemService.updateProblem(eq(1L), any(CreateProblemRequest.class))).thenReturn(detail);
 
         mockMvc.perform(put("/api/problems/1")
@@ -116,7 +126,7 @@ class ProblemControllerTest {
 
     @Test
     void getProblemDetails_notFound_returns404() throws Exception {
-        when(problemService.getProblemById(999L))
+        when(problemService.getProblemById(999L, null))
                 .thenThrow(new ResourceNotFoundException("Problem not found with id: 999"));
 
         mockMvc.perform(get("/api/problems/999"))

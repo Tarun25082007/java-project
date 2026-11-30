@@ -3,7 +3,12 @@ import {
   createMockSubmissionResult,
   saveSessionSubmission,
 } from '../data/mockSubmissions';
-import { createSubmission, getSubmissionResult } from '../services/api';
+import {
+  createSubmission,
+  getSubmissionResult,
+  IS_DEMO_MODE,
+  streamSubmissionResult,
+} from '../services/api';
 
 const POLL_INTERVAL_MS = 1200;
 const MAX_POLL_DURATION_MS = 30000;
@@ -19,6 +24,7 @@ export function useSubmissionPolling() {
 
   const abortControllerRef = useRef(null);
   const timerIdRef = useRef(null);
+  const sseCloseRef = useRef(null);
   const mountedRef = useRef(true);
   const activeRunIdRef = useRef(0);
 
@@ -27,6 +33,10 @@ export function useSubmissionPolling() {
     if (timerIdRef.current !== null) {
       window.clearTimeout(timerIdRef.current);
       timerIdRef.current = null;
+    }
+    if (sseCloseRef.current) {
+      sseCloseRef.current();
+      sseCloseRef.current = null;
     }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -100,6 +110,37 @@ export function useSubmissionPolling() {
     scheduleNext(initialDelayMs);
   }, []);
 
+  const startStreamOrPoll = useCallback(
+    (submissionId, runId) => {
+      if (typeof EventSource !== 'undefined') {
+        let settled = false;
+        sseCloseRef.current = streamSubmissionResult(submissionId, {
+          onUpdate: (result) => {
+            if (!mountedRef.current || activeRunIdRef.current !== runId) return;
+            setSubmission(result);
+            setError(null);
+            if (String(result.verdict).toUpperCase() !== 'PENDING') {
+              settled = true;
+              setPolling(false);
+              setTimedOut(false);
+              saveSessionSubmission(result);
+              sseCloseRef.current?.();
+              sseCloseRef.current = null;
+            }
+          },
+          onError: () => {
+            if (settled || !mountedRef.current || activeRunIdRef.current !== runId) return;
+            sseCloseRef.current = null;
+            startPolling(submissionId, runId, Date.now(), 500);
+          },
+        });
+      } else {
+        startPolling(submissionId, runId, Date.now(), 450);
+      }
+    },
+    [startPolling]
+  );
+
   const submitSolution = useCallback(
     async ({ problemId, studentName, language, sourceCode }) => {
       cancelOngoing();
@@ -118,7 +159,7 @@ export function useSubmissionPolling() {
         const created = await createSubmission(
           {
             problemId: Number(problemId),
-            studentName: studentName.trim(),
+            ...(studentName ? { studentName: studentName.trim() } : {}),
             language,
             sourceCode,
           },
@@ -133,7 +174,7 @@ export function useSubmissionPolling() {
 
         if (String(created.verdict).toUpperCase() === 'PENDING') {
           setPolling(true);
-          startPolling(created.id, runId, Date.now(), 450);
+          startStreamOrPoll(created.id, runId);
         }
       } catch (err) {
         if (
@@ -146,11 +187,11 @@ export function useSubmissionPolling() {
 
         setSubmitting(false);
 
-        if (err?.isNetworkError) {
+        if (err?.isNetworkError && IS_DEMO_MODE) {
           const pendingMock = {
             id: Math.floor(1000 + (Date.now() % 9000)),
             problemId: Number(problemId),
-            studentName: studentName.trim(),
+            studentName: (studentName || 'Demo Student').trim(),
             language,
             verdict: 'PENDING',
           };
@@ -162,7 +203,7 @@ export function useSubmissionPolling() {
             if (!mountedRef.current || activeRunIdRef.current !== runId) return;
             const finalMock = createMockSubmissionResult({
               problemId,
-              studentName,
+              studentName: studentName || 'Demo Student',
               language,
             });
             finalMock.id = pendingMock.id;
@@ -174,7 +215,7 @@ export function useSubmissionPolling() {
         }
       }
     },
-    [cancelOngoing, startPolling]
+    [cancelOngoing, startStreamOrPoll]
   );
 
   const retryPoll = useCallback(() => {
@@ -184,8 +225,18 @@ export function useSubmissionPolling() {
     setError(null);
     setTimedOut(false);
     setPolling(true);
-    startPolling(submission.id, runId, Date.now(), 0);
-  }, [cancelOngoing, isMockResponse, startPolling, submission]);
+    startStreamOrPoll(submission.id, runId);
+  }, [cancelOngoing, isMockResponse, startStreamOrPoll, submission]);
+
+  const reset = useCallback(() => {
+    cancelOngoing();
+    setSubmitting(false);
+    setPolling(false);
+    setSubmission(null);
+    setError(null);
+    setTimedOut(false);
+    setIsMockResponse(false);
+  }, [cancelOngoing]);
 
   return {
     submitting,
@@ -197,5 +248,6 @@ export function useSubmissionPolling() {
     submitSolution,
     retryPoll,
     cancelOngoing,
+    reset,
   };
 }

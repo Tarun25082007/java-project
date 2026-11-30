@@ -1,5 +1,6 @@
 package com.codejudge.data.model;
 
+import com.codejudge.auth.User;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -24,6 +25,10 @@ public class Submission {
     @JoinColumn(name = "problem_id", nullable = false)
     private Problem problem;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id")
+    private User user;
+
     @Column(nullable = false)
     private String studentName;
 
@@ -42,6 +47,10 @@ public class Submission {
     @Lob
     @Column(columnDefinition = "TEXT")
     private String compileOutput;
+
+    private Integer passedCount;
+
+    private Integer totalCount;
 
     @Column(nullable = false)
     private LocalDateTime createdAt;

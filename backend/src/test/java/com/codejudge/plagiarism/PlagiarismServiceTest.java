@@ -55,7 +55,7 @@ class PlagiarismServiceTest {
                 .id(11L).problem(problem).studentName("Bob").language("JAVA")
                 .sourceCode(code).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
-        when(problemRepository.existsById(1L)).thenReturn(true);
+        when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
         when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
@@ -104,7 +104,7 @@ class PlagiarismServiceTest {
                 .id(2L).problem(problem).studentName("Bob").language("JAVA")
                 .sourceCode(codeB).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
-        when(problemRepository.existsById(1L)).thenReturn(true);
+        when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
         when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
@@ -150,7 +150,7 @@ class PlagiarismServiceTest {
                 .id(2L).problem(problem).studentName("Charlie").language("JAVA")
                 .sourceCode(codeB).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
-        when(problemRepository.existsById(1L)).thenReturn(true);
+        when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
         when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
@@ -172,7 +172,7 @@ class PlagiarismServiceTest {
                 .sourceCode("public class Main { public static void main(String[] a) { System.out.println(2); } }")
                 .verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
-        when(problemRepository.existsById(1L)).thenReturn(true);
+        when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
         when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L))
                 .thenReturn(List.of(newerAlice, olderAlice));
 
@@ -183,7 +183,7 @@ class PlagiarismServiceTest {
 
     @Test
     void analyzeProblem_nonExistentProblem_throwsResourceNotFound() {
-        when(problemRepository.existsById(999L)).thenReturn(false);
+        when(problemRepository.findById(999L)).thenReturn(java.util.Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> plagiarismService.analyzeProblem(999L));
     }

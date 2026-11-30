@@ -11,6 +11,12 @@ export const SUPPORTED_LANGUAGES = [
     monacoLanguage: 'c',
     filename: 'main.c',
   },
+  {
+    id: 'PYTHON',
+    label: 'Python 3',
+    monacoLanguage: 'python',
+    filename: 'main.py',
+  },
 ];
 
 export const CODE_TEMPLATES = {
@@ -30,6 +36,15 @@ int main(void) {
     /* Read from stdin and print result to stdout */
     return 0;
 }
+`,
+  PYTHON: `import sys
+
+def solve():
+    data = sys.stdin.read().split()
+    # Read from standard input and print result to standard output
+
+if __name__ == "__main__":
+    solve()
 `,
 };
 
