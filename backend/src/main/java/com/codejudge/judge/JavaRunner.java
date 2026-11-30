@@ -16,7 +16,7 @@ public final class JavaRunner implements LanguageRunner {
     private static final Pattern COMMENTS_AND_STRINGS =
             Pattern.compile("//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"(?:\\\\.|[^\"\\\\])*\"");
     private static final Pattern PUBLIC_CLASS_NAME =
-            Pattern.compile("\\bpublic\\s+class\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
+            Pattern.compile("\\bpublic\\s+(?:final\\s+)?class\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
 
     private final int javaMaxMemoryMb;
     private String mainClassName = "Main";

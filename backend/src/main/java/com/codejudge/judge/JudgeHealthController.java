@@ -10,12 +10,16 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 @RestController
 @RequestMapping("/api/judge")
 public class JudgeHealthController {
+
+    private static final Set<String> SUPPORTED_LANGUAGES = Set.of("JAVA", "C", "PYTHON");
 
     private final JudgeExecutionManager executionManager;
     private final JudgeMetrics judgeMetrics;
@@ -29,7 +33,18 @@ public class JudgeHealthController {
      * Executes a single ad-hoc submission payload through the sandbox dispatcher.
      */
     @PostMapping("/dry-run")
-    public CompletableFuture<JudgeResult> dryRun(@RequestBody DryRunRequest request) {
+    public CompletableFuture<JudgeResult> dryRun(@RequestBody(required = false) DryRunRequest request) {
+        if (request == null || request.language() == null || request.language().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "language must not be blank");
+        }
+        String normalizedLanguage = request.language().trim().toUpperCase(Locale.ROOT);
+        if (!SUPPORTED_LANGUAGES.contains(normalizedLanguage)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Unsupported language: " + request.language());
+        }
+        if (request.sourceCode() == null || request.sourceCode().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sourceCode must not be blank");
+        }
         TestCaseInput testCase = new TestCaseInput(request.input(), request.expectedOutput());
         return executionManager.submitJob(request.language(), request.sourceCode(), List.of(testCase));
     }

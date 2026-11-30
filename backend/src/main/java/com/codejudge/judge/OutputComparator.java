@@ -6,6 +6,7 @@ import java.util.stream.Collectors;
 public final class OutputComparator {
 
     public static final int MAX_PREVIEW_CHARS = 200;
+    public static final int MAX_ERROR_CHARS = 4000;
 
     private OutputComparator() {
     }
@@ -30,13 +31,20 @@ public final class OutputComparator {
     }
 
     public static String truncatePreview(String value) {
-        if (value == null) {
+        return truncate(value, MAX_PREVIEW_CHARS);
+    }
+
+    public static String truncate(String value, int maxChars) {
+        if (value == null || maxChars <= 0) {
             return "";
         }
-        if (value.length() <= MAX_PREVIEW_CHARS) {
+        if (value.length() <= maxChars) {
             return value;
         }
-        return value.substring(0, MAX_PREVIEW_CHARS - 3) + "...";
+        if (maxChars <= 3) {
+            return value.substring(0, maxChars);
+        }
+        return value.substring(0, maxChars - 3) + "...";
     }
 
     private static String trimTrailingHorizontalWhitespace(String line) {
