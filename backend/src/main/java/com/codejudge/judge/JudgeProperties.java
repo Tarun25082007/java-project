@@ -21,6 +21,9 @@ public class JudgeProperties {
     @Value("${judge.java-max-memory-mb:128}")
     private int javaMaxMemoryMb = 128;
 
+    @Value("${judge.max-source-code-bytes:65536}")
+    private int maxSourceCodeBytes = 65_536;
+
     public JudgeProperties() {
     }
 
@@ -42,5 +45,9 @@ public class JudgeProperties {
 
     public int getJavaMaxMemoryMb() {
         return javaMaxMemoryMb;
+    }
+
+    public int getMaxSourceCodeBytes() {
+        return maxSourceCodeBytes;
     }
 }

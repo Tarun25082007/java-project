@@ -5,6 +5,9 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,6 +35,25 @@ class TempDirJanitorTest {
         } finally {
             Files.deleteIfExists(unrelatedDir);
             Files.deleteIfExists(unrelatedFile);
+        }
+    }
+
+    @Test
+    void cleanupOrphanedDirs_withMinAge_preservesFreshDirsAndDeletesAgedDirs() throws IOException {
+        Path freshDir = Files.createTempDirectory("judge_fresh_test_");
+        Path agedDir = Files.createTempDirectory("judge_aged_test_");
+        Files.setLastModifiedTime(agedDir, FileTime.from(Instant.now().minus(Duration.ofMinutes(10))));
+
+        try {
+            TempDirJanitor janitor = new TempDirJanitor();
+            int cleaned = janitor.cleanupOrphanedDirs(Duration.ofMinutes(5));
+
+            assertTrue(cleaned >= 1, "Expected aged dir to be cleaned");
+            assertFalse(Files.exists(agedDir), "Expected aged judge_* dir to be deleted");
+            assertTrue(Files.exists(freshDir), "Expected fresh judge_* dir to be preserved");
+        } finally {
+            Files.deleteIfExists(freshDir);
+            Files.deleteIfExists(agedDir);
         }
     }
 }

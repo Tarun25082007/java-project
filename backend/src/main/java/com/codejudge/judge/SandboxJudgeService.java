@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 @Service
@@ -53,6 +54,14 @@ public class SandboxJudgeService implements JudgeService {
             throw new IllegalArgumentException("Source code must not be null");
         }
         LanguageRunner runner = resolveRunner(language);
+
+        if (sourceCode.getBytes(StandardCharsets.UTF_8).length > properties.getMaxSourceCodeBytes()) {
+            return new JudgeResult(
+                    "COMPILATION_ERROR",
+                    0L,
+                    "Source code exceeds maximum allowed size of " + properties.getMaxSourceCodeBytes() + " bytes",
+                    List.of());
+        }
 
         Optional<String> securityError = CodeSecurityScanner.scan(runner.languageId(), sourceCode);
         if (securityError.isPresent()) {
@@ -116,7 +125,9 @@ public class SandboxJudgeService implements JudgeService {
                         "Compilation timed out after " + properties.getCompileTimeoutSeconds() + " seconds.");
             }
             if (result.exitCode() != 0) {
-                String errorOutput = result.stderr().isBlank() ? result.stdout() : result.stderr();
+                String errorOutput = OutputComparator.truncate(
+                        result.stderr().isBlank() ? result.stdout() : result.stderr(),
+                        OutputComparator.MAX_ERROR_CHARS);
                 return new CompileOutcome(false, errorOutput);
             }
             return new CompileOutcome(true, "");
@@ -129,7 +140,7 @@ public class SandboxJudgeService implements JudgeService {
     }
 
     private TestCaseOutcome runSingleTestCase(
-            Path tempDir, LanguageRunner runner, int index, TestCaseInput testCase) throws IOException {
+            Path tempDir, LanguageRunner runner, int index, TestCaseInput testCase) {
         String input = testCase.input() == null ? "" : testCase.input();
         String expected = testCase.expectedOutput() == null ? "" : testCase.expectedOutput();
 
@@ -145,7 +156,9 @@ public class SandboxJudgeService implements JudgeService {
                 return new TestCaseOutcome(index, false, "TIME_LIMIT_EXCEEDED", result.elapsedMs(), "", expected);
             }
             if (result.exitCode() != 0) {
-                String errorOutput = combineFailureOutput(result.stdout(), result.stderr());
+                String errorOutput = OutputComparator.truncate(
+                        combineFailureOutput(result.stdout(), result.stderr()),
+                        OutputComparator.MAX_ERROR_CHARS);
                 return new TestCaseOutcome(index, false, "RUNTIME_ERROR", result.elapsedMs(), errorOutput, expected);
             }
 
@@ -158,6 +171,8 @@ public class SandboxJudgeService implements JudgeService {
             String expectedPreview = passed ? normalizedExpected : OutputComparator.truncatePreview(normalizedExpected);
 
             return new TestCaseOutcome(index, passed, verdict, result.elapsedMs(), actualPreview, expectedPreview);
+        } catch (IOException e) {
+            return new TestCaseOutcome(index, false, "COMPILATION_ERROR", 0L, runner.compilerMissingMessage(), expected);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new TestCaseOutcome(index, false, "RUNTIME_ERROR", 0L, "Execution interrupted.", expected);
@@ -169,20 +184,30 @@ public class SandboxJudgeService implements JudgeService {
         long startNanos = System.nanoTime();
         Process process = pb.start();
         AtomicBoolean outputLimitExceeded = new AtomicBoolean(false);
+        AtomicInteger totalOutputBytes = new AtomicInteger(0);
         int maxOutputBytes = properties.getMaxOutputBytes();
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             Future<String> stdoutFuture = executor.submit(
-                    () -> readBoundedStream(process.getInputStream(), process, outputLimitExceeded, maxOutputBytes));
+                    () -> readBoundedStream(
+                            process.getInputStream(), process, outputLimitExceeded, totalOutputBytes, maxOutputBytes));
             Future<String> stderrFuture = executor.submit(
-                    () -> readBoundedStream(process.getErrorStream(), process, outputLimitExceeded, maxOutputBytes));
+                    () -> readBoundedStream(
+                            process.getErrorStream(), process, outputLimitExceeded, totalOutputBytes, maxOutputBytes));
 
             if (stdinInput != null) {
-                try (OutputStream stdin = process.getOutputStream()) {
-                    stdin.write(stdinInput.getBytes(StandardCharsets.UTF_8));
-                    stdin.flush();
+                executor.submit(() -> {
+                    try (OutputStream stdin = process.getOutputStream()) {
+                        stdin.write(stdinInput.getBytes(StandardCharsets.UTF_8));
+                        stdin.flush();
+                    } catch (IOException ignored) {
+                        // Process may exit or be killed before consuming all stdin.
+                    }
+                });
+            } else {
+                try {
+                    process.getOutputStream().close();
                 } catch (IOException ignored) {
-                    // Process may exit before consuming all stdin.
                 }
             }
 
@@ -190,23 +215,50 @@ public class SandboxJudgeService implements JudgeService {
             try {
                 finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                killProcessTree(process);
+                terminateProcessAndReaders(process, stdoutFuture, stderrFuture, executor);
                 throw e;
             }
 
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
             if (outputLimitExceeded.get()) {
-                killProcessTree(process);
+                terminateProcessAndReaders(process, stdoutFuture, stderrFuture, executor);
                 return new ProcessResult(-1, elapsedMs, true, false, "", "");
             }
             if (!finished) {
-                killProcessTree(process);
+                terminateProcessAndReaders(process, stdoutFuture, stderrFuture, executor);
                 return new ProcessResult(-1, elapsedMs, false, true, "", "");
             }
 
             String stdout = getFutureSafely(stdoutFuture);
             String stderr = getFutureSafely(stderrFuture);
             return new ProcessResult(process.exitValue(), elapsedMs, false, false, stdout, stderr);
+        }
+    }
+
+    private static void terminateProcessAndReaders(
+            Process process,
+            Future<String> stdoutFuture,
+            Future<String> stderrFuture,
+            ExecutorService executor) {
+        killProcessTree(process);
+        closeProcessStreams(process);
+        stdoutFuture.cancel(true);
+        stderrFuture.cancel(true);
+        executor.shutdownNow();
+    }
+
+    private static void closeProcessStreams(Process process) {
+        try {
+            process.getOutputStream().close();
+        } catch (IOException ignored) {
+        }
+        try {
+            process.getInputStream().close();
+        } catch (IOException ignored) {
+        }
+        try {
+            process.getErrorStream().close();
+        } catch (IOException ignored) {
         }
     }
 
@@ -223,15 +275,19 @@ public class SandboxJudgeService implements JudgeService {
     }
 
     private static String readBoundedStream(
-            InputStream inputStream, Process process, AtomicBoolean outputLimitExceeded, int maxOutputBytes)
+            InputStream inputStream,
+            Process process,
+            AtomicBoolean outputLimitExceeded,
+            AtomicInteger totalOutputBytes,
+            int maxOutputBytes)
             throws IOException {
         byte[] buffer = new byte[4096];
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        int total = 0;
         int read;
         while ((read = inputStream.read(buffer)) != -1) {
-            if (total + read > maxOutputBytes) {
-                int remaining = maxOutputBytes - total;
+            int prevTotal = totalOutputBytes.getAndAdd(read);
+            if (prevTotal + read > maxOutputBytes) {
+                int remaining = maxOutputBytes - prevTotal;
                 if (remaining > 0) {
                     out.write(buffer, 0, remaining);
                 }
@@ -240,7 +296,6 @@ public class SandboxJudgeService implements JudgeService {
                 break;
             }
             out.write(buffer, 0, read);
-            total += read;
         }
         return out.toString(StandardCharsets.UTF_8);
     }

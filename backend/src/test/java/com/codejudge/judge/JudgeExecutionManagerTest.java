@@ -105,6 +105,8 @@ class JudgeExecutionManagerTest {
                     case "TLE" -> new JudgeResult("TIME_LIMIT_EXCEEDED", 2000L, "", List.of());
                     case "SEC" -> new JudgeResult(
                             "RUNTIME_ERROR", 0L, CodeSecurityScanner.SECURITY_VIOLATION_MESSAGE, List.of());
+                    case "CE" -> new JudgeResult("COMPILATION_ERROR", 0L, "syntax error", List.of());
+                    case "RE" -> new JudgeResult("RUNTIME_ERROR", 20L, "", List.of());
                     default -> new JudgeResult("WRONG_ANSWER", 30L, "", List.of());
                 };
             }
@@ -118,12 +120,14 @@ class JudgeExecutionManagerTest {
 
         JudgeExecutionManager manager = new JudgeExecutionManager(mixedJudge, metrics);
         try {
-            // 5 ACCEPTED, 2 TIME_LIMIT_EXCEEDED, 2 security blocked, 1 WRONG_ANSWER = 10 jobs
+            // 4 ACCEPTED, 2 TIME_LIMIT_EXCEEDED, 1 security blocked, 1 WRONG_ANSWER, 1 COMPILATION_ERROR, 1 RUNTIME_ERROR = 10 jobs
             List<String> payloads = List.of(
-                    "PASS", "PASS", "PASS", "PASS", "PASS",
+                    "PASS", "PASS", "PASS", "PASS",
                     "TLE", "TLE",
-                    "SEC", "SEC",
-                    "WA"
+                    "SEC",
+                    "WA",
+                    "CE",
+                    "RE"
             );
 
             List<CompletableFuture<JudgeResult>> futures = payloads.stream()
@@ -136,11 +140,14 @@ class JudgeExecutionManagerTest {
             assertEquals(0, snapshot.activeJobs());
             assertEquals(0, snapshot.queuedJobs());
             assertEquals(10L, snapshot.totalSubmissionsProcessed());
-            assertEquals(5L, snapshot.acceptedCount());
+            assertEquals(4L, snapshot.acceptedCount());
+            assertEquals(1L, snapshot.wrongAnswerCount());
+            assertEquals(1L, snapshot.compileErrorCount());
+            assertEquals(1L, snapshot.runtimeErrorCount());
             assertEquals(2L, snapshot.tleCount());
-            assertEquals(2L, snapshot.securityBlockedCount());
-            // Total execution time: 5*50 + 2*2000 + 2*0 + 1*30 = 4280 -> avg 428.0
-            assertEquals(428.0, snapshot.averageExecutionTimeMs(), 0.001);
+            assertEquals(1L, snapshot.securityBlockedCount());
+            // Total execution time: 4*50 + 2*2000 + 1*0 + 1*30 + 1*0 + 1*20 = 4250 -> avg 425.0
+            assertEquals(425.0, snapshot.averageExecutionTimeMs(), 0.001);
         } finally {
             manager.shutdown();
         }
