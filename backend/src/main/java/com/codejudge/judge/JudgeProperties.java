@@ -21,6 +21,18 @@ public class JudgeProperties {
     @Value("${judge.java-max-memory-mb:128}")
     private int javaMaxMemoryMb = 128;
 
+    @Value("${judge.max-source-code-bytes:65536}")
+    private int maxSourceCodeBytes = 65_536;
+
+    @Value("${judge.max-queued-jobs:64}")
+    private int maxQueuedJobs = 64;
+
+    @Value("${judge.sandbox.mode:process}")
+    private String sandboxMode = "process";
+
+    @Value("${judge.docker.image:codejudge-sandbox:latest}")
+    private String dockerImage = "codejudge-sandbox:latest";
+
     public JudgeProperties() {
     }
 
@@ -42,5 +54,21 @@ public class JudgeProperties {
 
     public int getJavaMaxMemoryMb() {
         return javaMaxMemoryMb;
+    }
+
+    public int getMaxSourceCodeBytes() {
+        return maxSourceCodeBytes;
+    }
+
+    public int getMaxQueuedJobs() {
+        return maxQueuedJobs;
+    }
+
+    public String getSandboxMode() {
+        return sandboxMode;
+    }
+
+    public String getDockerImage() {
+        return dockerImage;
     }
 }

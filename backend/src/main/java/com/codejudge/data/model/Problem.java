@@ -35,6 +35,17 @@ public class Problem {
     @Column(nullable = false)
     private Integer memoryLimitMb;
 
+    @Column(length = 512)
+    private String tags; // Comma-separated tags, e.g. "arrays,hash-table"
+
+    @Lob
+    @Column(columnDefinition = "TEXT")
+    private String constraints;
+
+    @Lob
+    @Column(columnDefinition = "TEXT")
+    private String starterCodeJson;
+
     @OneToMany(mappedBy = "problem", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default
     private List<TestCase> testCases = new ArrayList<>();

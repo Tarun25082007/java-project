@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class JudgeExecutionManager {
@@ -19,8 +21,10 @@ public class JudgeExecutionManager {
 
     private final JudgeService judgeService;
     private final JudgeMetrics metrics;
+    private final JudgeProperties properties;
     private final ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore concurrencySemaphore;
+    private final Semaphore queueCapacitySemaphore;
 
     public JudgeExecutionManager(JudgeService judgeService) {
         this(judgeService, new JudgeMetrics(), new JudgeProperties());
@@ -35,12 +39,24 @@ public class JudgeExecutionManager {
             JudgeService judgeService, JudgeMetrics metrics, JudgeProperties properties) {
         this.judgeService = judgeService;
         this.metrics = metrics;
-        this.concurrencySemaphore = new Semaphore(properties.getMaxConcurrentJobs());
+        this.properties = properties;
+        int maxConcurrent = Math.max(1, properties.getMaxConcurrentJobs());
+        int maxQueued = Math.max(1, properties.getMaxQueuedJobs());
+        this.concurrencySemaphore = new Semaphore(maxConcurrent);
+        this.queueCapacitySemaphore = new Semaphore(maxQueued + maxConcurrent);
     }
 
     @PreDestroy
     void shutdown() {
         executorService.shutdown();
+        try {
+            if (!executorService.awaitTermination(5, TimeUnit.SECONDS)) {
+                executorService.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            executorService.shutdownNow();
+        }
     }
 
     /**
@@ -48,43 +64,73 @@ public class JudgeExecutionManager {
      */
     public CompletableFuture<JudgeResult> submitJob(
             String language, String sourceCode, List<TestCaseInput> testCases) {
+        return submitJob(language, sourceCode, testCases, null, null);
+    }
+
+    /**
+     * Queues a judge evaluation with per-problem limits on a Virtual Thread, bounded by atomic queue and concurrency caps.
+     */
+    public CompletableFuture<JudgeResult> submitJob(
+            String language,
+            String sourceCode,
+            List<TestCaseInput> testCases,
+            Integer timeLimitMs,
+            Integer memoryLimitMb) {
+        if (!queueCapacitySemaphore.tryAcquire()) {
+            throw new RejectedExecutionException(
+                    "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
+        }
+        if (metrics.snapshot().queuedJobs() >= properties.getMaxQueuedJobs()) {
+            queueCapacitySemaphore.release();
+            throw new RejectedExecutionException(
+                    "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
+        }
+
         int testCount = testCases == null ? 0 : testCases.size();
         metrics.incrementQueued();
 
-        return CompletableFuture.supplyAsync(() -> {
-            boolean acquired = false;
-            try {
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                boolean acquired = false;
                 try {
-                    concurrencySemaphore.acquire();
-                    acquired = true;
+                    try {
+                        concurrencySemaphore.acquire();
+                        acquired = true;
+                    } finally {
+                        metrics.decrementQueued();
+                    }
+
+                    metrics.incrementActive();
+                    try {
+                        log.info("Starting judge evaluation: language={}, testCases={}", language, testCount);
+
+                        long startNanos = System.nanoTime();
+                        JudgeResult result = judgeService.evaluate(
+                                language, sourceCode, testCases, timeLimitMs, memoryLimitMb);
+                        long wallTimeMs = (System.nanoTime() - startNanos) / 1_000_000L;
+
+                        metrics.recordCompletion(result);
+                        log.info("Finished judge evaluation: language={}, verdict={}, executionTimeMs={}, wallTimeMs={}",
+                                language, result.verdict(), result.executionTimeMs(), wallTimeMs);
+                        return result;
+                    } finally {
+                        metrics.decrementActive();
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    log.warn("Judge evaluation interrupted while waiting for semaphore permit: language={}", language);
+                    throw new IllegalStateException("Judge evaluation was interrupted", e);
                 } finally {
-                    metrics.decrementQueued();
+                    if (acquired) {
+                        concurrencySemaphore.release();
+                    }
+                    queueCapacitySemaphore.release();
                 }
-
-                metrics.incrementActive();
-                try {
-                    log.info("Starting judge evaluation: language={}, testCases={}", language, testCount);
-
-                    long startNanos = System.nanoTime();
-                    JudgeResult result = judgeService.evaluate(language, sourceCode, testCases);
-                    long wallTimeMs = (System.nanoTime() - startNanos) / 1_000_000L;
-
-                    metrics.recordCompletion(result);
-                    log.info("Finished judge evaluation: language={}, verdict={}, executionTimeMs={}, wallTimeMs={}",
-                            language, result.verdict(), result.executionTimeMs(), wallTimeMs);
-                    return result;
-                } finally {
-                    metrics.decrementActive();
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                log.warn("Judge evaluation interrupted while waiting for semaphore permit: language={}", language);
-                throw new IllegalStateException("Judge evaluation was interrupted", e);
-            } finally {
-                if (acquired) {
-                    concurrencySemaphore.release();
-                }
-            }
-        }, executorService);
+            }, executorService);
+        } catch (RuntimeException | Error ex) {
+            metrics.decrementQueued();
+            queueCapacitySemaphore.release();
+            throw ex;
+        }
     }
 }

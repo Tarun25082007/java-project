@@ -14,9 +14,13 @@ public final class JavaRunner implements LanguageRunner {
     private static final Pattern PACKAGE_DECLARATION =
             Pattern.compile("(?m)^\\s*package\\s+[\\w.]+\\s*;\\s*\\R?");
     private static final Pattern COMMENTS_AND_STRINGS =
-            Pattern.compile("//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"(?:\\\\.|[^\"\\\\])*\"");
+            Pattern.compile("//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])+'");
     private static final Pattern PUBLIC_CLASS_NAME =
-            Pattern.compile("\\bpublic\\s+class\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
+            Pattern.compile("\\bpublic\\s+(?:(?:abstract|final|sealed|non-sealed)\\s+)*class\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
+    private static final Pattern ANY_CLASS_NAME =
+            Pattern.compile("\\bclass\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
+    private static final Pattern MAIN_METHOD =
+            Pattern.compile("\\bvoid\\s+main\\s*\\(");
 
     private final int javaMaxMemoryMb;
     private String mainClassName = "Main";
@@ -26,7 +30,11 @@ public final class JavaRunner implements LanguageRunner {
     }
 
     public JavaRunner(JudgeProperties properties) {
-        this.javaMaxMemoryMb = properties.getJavaMaxMemoryMb();
+        this(properties.getJavaMaxMemoryMb());
+    }
+
+    public JavaRunner(int javaMaxMemoryMb) {
+        this.javaMaxMemoryMb = javaMaxMemoryMb;
     }
 
     @Override
@@ -39,7 +47,14 @@ public final class JavaRunner implements LanguageRunner {
         String cleaned = PACKAGE_DECLARATION.matcher(sourceCode).replaceFirst("");
         String codeWithoutCommentsOrStrings = COMMENTS_AND_STRINGS.matcher(cleaned).replaceAll(" ");
         Matcher classMatcher = PUBLIC_CLASS_NAME.matcher(codeWithoutCommentsOrStrings);
-        this.mainClassName = classMatcher.find() ? classMatcher.group(1) : "Main";
+        if (classMatcher.find()) {
+            this.mainClassName = classMatcher.group(1);
+        } else if (MAIN_METHOD.matcher(codeWithoutCommentsOrStrings).find()) {
+            Matcher anyClassMatcher = ANY_CLASS_NAME.matcher(codeWithoutCommentsOrStrings);
+            this.mainClassName = anyClassMatcher.find() ? anyClassMatcher.group(1) : "Main";
+        } else {
+            this.mainClassName = "Main";
+        }
         Files.writeString(workDir.resolve(mainClassName + ".java"), cleaned, StandardCharsets.UTF_8);
     }
 

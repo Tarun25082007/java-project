@@ -116,4 +116,119 @@ class SandboxEdgeCaseTest {
         assertEquals(200, outcome.expectedOutput().length());
         assertTrue(outcome.expectedOutput().endsWith("..."));
     }
+
+    @Test
+    void evaluate_publicFinalClassSolution_returnsAccepted() {
+        String code = """
+                public final class Solution {
+                    public static void main(String[] args) {
+                        System.out.println("final class ok");
+                    }
+                }
+                """;
+
+        JudgeResult result = judgeService.evaluate("JAVA", code, List.of(new TestCaseInput("", "final class ok")));
+
+        assertEquals("ACCEPTED", result.verdict());
+        assertTrue(result.testCaseResults().getFirst().passed());
+    }
+
+    @Test
+    void evaluate_largeStdinWithInfiniteLoop_timesOutWithoutStdinDeadlock() {
+        String largeStdin = "a".repeat(131_072);
+        String code = """
+                public class Main {
+                    public static void main(String[] args) {
+                        while (true) {
+                        }
+                    }
+                }
+                """;
+
+        long startNanos = System.nanoTime();
+        JudgeResult result = judgeService.evaluate("JAVA", code, List.of(new TestCaseInput(largeStdin, "")));
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+
+        assertEquals("TIME_LIMIT_EXCEEDED", result.verdict());
+        assertFalse(result.testCaseResults().getFirst().passed());
+        assertEquals("TIME_LIMIT_EXCEEDED", result.testCaseResults().getFirst().verdict());
+        assertTrue(elapsedMs < 10_000L, "Expected timeout without stdin deadlock, but took " + elapsedMs + "ms");
+    }
+
+    @Test
+    void evaluate_runtimeErrorWithLargeStderr_truncatesOutputTo4000Chars() {
+        String code = """
+                public class Main {
+                    public static void main(String[] args) {
+                        for (int i = 0; i < 1000; i++) {
+                            System.err.println("Error line " + i + " - " + "x".repeat(20));
+                        }
+                        System.exit(1);
+                    }
+                }
+                """;
+
+        // System.exit is blocked by security scanner; trigger non-zero exit via uncaught exception after printing
+        String runtimeCrashCode = """
+                public class Main {
+                    public static void main(String[] args) {
+                        for (int i = 0; i < 400; i++) {
+                            System.err.println("Error line " + i + " - " + "x".repeat(20));
+                        }
+                        throw new RuntimeException("boom");
+                    }
+                }
+                """;
+
+        JudgeResult result = judgeService.evaluate("JAVA", runtimeCrashCode, List.of(new TestCaseInput("", "")));
+
+        assertEquals("RUNTIME_ERROR", result.verdict());
+        String actualOutput = result.testCaseResults().getFirst().actualOutput();
+        assertEquals(OutputComparator.MAX_ERROR_CHARS, actualOutput.length());
+        assertTrue(actualOutput.endsWith("..."));
+    }
+
+    @Test
+    void evaluate_javaCharLiteralTextBlockAndNonPublicMain_runsCleanly() {
+        String code = """
+                public class Main {
+                    public static void main(String[] args) {
+                        char quote = '"';
+                        String block = \"\"\"
+                                public class Fake {}
+                                \"\"\";
+                        System.out.println(quote + "ok");
+                    }
+                }
+                """;
+
+        JudgeResult result = judgeService.evaluate("JAVA", code, List.of(new TestCaseInput("", "\"ok")));
+        assertEquals("ACCEPTED", result.verdict());
+
+        String nonPublicSolution = """
+                class Solution {
+                    public static void main(String[] args) {
+                        System.out.println("non-public");
+                    }
+                }
+                """;
+        JudgeResult nonPublicRes = judgeService.evaluate(
+                "JAVA", nonPublicSolution, List.of(new TestCaseInput("", "non-public")));
+        assertEquals("ACCEPTED", nonPublicRes.verdict());
+    }
+
+    @Test
+    void evaluate_emptyTestCases_returnsRuntimeError() {
+        String code = """
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println("ok");
+                    }
+                }
+                """;
+
+        JudgeResult result = judgeService.evaluate("JAVA", code, List.of());
+        assertEquals("RUNTIME_ERROR", result.verdict());
+        assertTrue(result.compileOutput().contains("No test cases"));
+    }
 }

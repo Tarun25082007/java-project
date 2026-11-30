@@ -1,0 +1,117 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { authApi, configureApiAuth } from '../services/api';
+
+const AuthContext = createContext(null);
+
+export const ROLES = {
+  STUDENT: 'STUDENT',
+  INSTRUCTOR: 'INSTRUCTOR',
+};
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [accessToken, setAccessToken] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const clearSession = useCallback(() => {
+    setUser(null);
+    setAccessToken(null);
+  }, []);
+
+  const applySession = useCallback((authResponse) => {
+    setAccessToken(authResponse.accessToken);
+    setUser(authResponse.user);
+    return authResponse;
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    const data = await authApi.refresh();
+    return applySession(data);
+  }, [applySession]);
+
+  useEffect(() => {
+    configureApiAuth({
+      getAccessToken: () => accessToken,
+      onRefreshToken: async () => {
+        const res = await authApi.refresh();
+        applySession(res);
+        return res.accessToken;
+      },
+      onAuthFailure: clearSession,
+    });
+  }, [accessToken, applySession, clearSession]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await authApi.refresh();
+        if (active) {
+          applySession(res);
+        }
+      } catch {
+        if (active) {
+          clearSession();
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [applySession, clearSession]);
+
+  const login = useCallback(
+    async (credentials) => {
+      const res = await authApi.login(credentials);
+      return applySession(res);
+    },
+    [applySession]
+  );
+
+  const register = useCallback(
+    async (payload) => {
+      const res = await authApi.register(payload);
+      return applySession(res);
+    },
+    [applySession]
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      // Ignore logout network errors
+    } finally {
+      clearSession();
+    }
+  }, [clearSession]);
+
+  const value = useMemo(
+    () => ({
+      user,
+      accessToken,
+      loading,
+      isAuthenticated: Boolean(user && accessToken),
+      isInstructor: user?.role === ROLES.INSTRUCTOR,
+      login,
+      register,
+      logout,
+      refreshSession,
+    }),
+    [user, accessToken, loading, login, register, logout, refreshSession]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return ctx;
+}

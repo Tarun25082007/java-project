@@ -100,7 +100,10 @@ class ProblemServiceTest {
                 "EASY",
                 1000,
                 128,
-                List.of(new CreateTestCaseRequest("121", "true", true))
+                null,
+                null,
+                null,
+                List.of(new CreateTestCaseRequest(null, "121", "true", true))
         );
 
         when(problemRepository.save(any(Problem.class))).thenAnswer(invocation -> {
@@ -130,6 +133,9 @@ class ProblemServiceTest {
                 "EASY",
                 1000,
                 128,
+                null,
+                null,
+                null,
                 null
         );
 

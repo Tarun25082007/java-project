@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
@@ -21,12 +23,12 @@ public class TempDirJanitor {
 
     @PostConstruct
     void onStartup() {
-        cleanupOrphanedDirs();
+        cleanupOrphanedDirs(Duration.ofMinutes(5));
     }
 
     @PreDestroy
     void onShutdown() {
-        cleanupOrphanedDirs();
+        cleanupOrphanedDirs(Duration.ZERO);
     }
 
     /**
@@ -35,16 +37,30 @@ public class TempDirJanitor {
      * @return number of directories successfully removed
      */
     public int cleanupOrphanedDirs() {
+        return cleanupOrphanedDirs(Duration.ZERO);
+    }
+
+    /**
+     * Scans {@code java.io.tmpdir} for orphaned {@code judge_*} directories older than {@code minAge}
+     * and deletes them recursively.
+     *
+     * @return number of directories successfully removed
+     */
+    public int cleanupOrphanedDirs(Duration minAge) {
         Path tmpRoot = Path.of(System.getProperty("java.io.tmpdir"));
         if (!Files.isDirectory(tmpRoot)) {
             return 0;
         }
+
+        Duration effectiveMinAge = minAge == null ? Duration.ZERO : minAge;
+        Instant cutoff = Instant.now().minus(effectiveMinAge);
 
         List<Path> orphanDirs;
         try (Stream<Path> entries = Files.list(tmpRoot)) {
             orphanDirs = entries
                     .filter(Files::isDirectory)
                     .filter(p -> p.getFileName().toString().startsWith(JUDGE_DIR_PREFIX))
+                    .filter(p -> isOlderThanCutoff(p, effectiveMinAge, cutoff))
                     .toList();
         } catch (IOException e) {
             log.warn("Failed to scan temp directory for orphaned judge_* folders", e);
@@ -77,6 +93,17 @@ public class TempDirJanitor {
                     });
             return !Files.exists(dir);
         } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isOlderThanCutoff(Path dir, Duration minAge, Instant cutoff) {
+        if (minAge.isZero() || minAge.isNegative()) {
+            return true;
+        }
+        try {
+            return Files.getLastModifiedTime(dir).toInstant().isBefore(cutoff);
+        } catch (IOException e) {
             return false;
         }
     }

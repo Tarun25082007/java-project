@@ -1,11 +1,13 @@
 package com.codejudge.data.controller;
 
+import com.codejudge.auth.User;
 import com.codejudge.common.dto.ProblemDetailResponse;
 import com.codejudge.common.dto.ProblemSummaryResponse;
 import com.codejudge.data.dto.CreateProblemRequest;
 import com.codejudge.data.service.ProblemService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -24,20 +26,28 @@ public class ProblemController {
      * 1. List Problems (GET /api/problems)
      */
     @GetMapping
-    public ResponseEntity<List<ProblemSummaryResponse>> listProblems() {
-        return ResponseEntity.ok(problemService.getAllProblems());
+    public ResponseEntity<List<ProblemSummaryResponse>> listProblems(
+            @AuthenticationPrincipal User currentUser,
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "difficulty", required = false) String difficulty,
+            @RequestParam(name = "tag", required = false) String tag) {
+        Long userId = currentUser != null ? currentUser.getId() : null;
+        return ResponseEntity.ok(problemService.getAllProblems(userId, search, difficulty, tag));
     }
 
     /**
      * 2. Get Problem Details (GET /api/problems/{id})
      */
     @GetMapping("/{id}")
-    public ResponseEntity<ProblemDetailResponse> getProblemDetails(@PathVariable Long id) {
-        return ResponseEntity.ok(problemService.getProblemById(id));
+    public ResponseEntity<ProblemDetailResponse> getProblemDetails(
+            @PathVariable Long id,
+            @AuthenticationPrincipal User currentUser) {
+        Long userId = currentUser != null ? currentUser.getId() : null;
+        return ResponseEntity.ok(problemService.getProblemById(id, userId));
     }
 
     /**
-     * Create Problem (POST /api/problems)
+     * Create Problem (POST /api/problems) - INSTRUCTOR only
      */
     @PostMapping
     public ResponseEntity<ProblemDetailResponse> createProblem(@RequestBody CreateProblemRequest request) {
@@ -46,7 +56,7 @@ public class ProblemController {
     }
 
     /**
-     * Update Problem (PUT /api/problems/{id})
+     * Update Problem (PUT /api/problems/{id}) - INSTRUCTOR only
      */
     @PutMapping("/{id}")
     public ResponseEntity<ProblemDetailResponse> updateProblem(
@@ -56,7 +66,7 @@ public class ProblemController {
     }
 
     /**
-     * Delete Problem (DELETE /api/problems/{id})
+     * Delete Problem (DELETE /api/problems/{id}) - INSTRUCTOR only
      */
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteProblem(@PathVariable Long id) {
