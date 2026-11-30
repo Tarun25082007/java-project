@@ -56,7 +56,7 @@ CORS is enabled globally for `http://localhost:5173`.
 **Request Body:**
 - `problemId` (`number`, required)
 - `studentName` (`string`, required)
-- `language` (`string`, required): `"JAVA"` or `"C"`
+- `language` (`string`, required): `"JAVA"`, `"C"`, or `"PYTHON"` (backend supports all three; the student web UI currently exposes `"JAVA"` and `"C"`)
 - `sourceCode` (`string`, required)
 
 ```json
@@ -135,3 +135,39 @@ Returns a list of flagged submission pairs:
   }
 ]
 ```
+
+---
+
+## 6. List Submissions
+
+**Endpoint:** `GET /api/submissions` (returns up to 100 latest submissions) or `GET /api/submissions?problemId={id}`
+
+**Response (`200 OK`):**
+Returns an array of `SubmissionResultResponse` objects ordered newest first.
+Note: For hidden test cases (`sample = false`), `actualOutput` and `expectedOutput` are masked as `"[hidden]"`.
+
+---
+
+## 7. Problem CRUD (Instructor)
+
+- `POST /api/problems` (`201 Created`) — Create a problem (`title`, `description`, `difficulty` in `EASY|MEDIUM|HARD`, `timeLimitMs` in `100..15000`, `memoryLimitMb` in `16..1024`, at least 1 test case).
+- `PUT /api/problems/{id}` (`200 OK`) — Update an existing problem.
+- `DELETE /api/problems/{id}` (`204 No Content`) — Delete a problem and its associated submissions.
+
+---
+
+## 8. Error Responses
+
+All errors follow a uniform JSON structure:
+```json
+{
+  "timestamp": "2026-11-30T20:00:00",
+  "status": 400,
+  "error": "Bad Request",
+  "message": "Unsupported language: RUST. Supported languages: JAVA, C, PYTHON"
+}
+```
+- `400 Bad Request` — Validation failure, malformed JSON, or invalid path/query parameter types.
+- `404 Not Found` — Missing problem, submission, or demo preset.
+- `503 Service Unavailable` — Judge execution queue capacity (`judge.max-queued-jobs`) reached.
+- `500 Internal Server Error` — Sanitized unexpected server error.

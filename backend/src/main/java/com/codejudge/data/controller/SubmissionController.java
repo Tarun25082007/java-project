@@ -38,7 +38,7 @@ public class SubmissionController {
     }
 
     /**
-     * Optional helper: List Submissions by Problem ID (GET /api/submissions?problemId=1)
+     * List Submissions (GET /api/submissions or GET /api/submissions?problemId=1)
      */
     @GetMapping
     public ResponseEntity<List<SubmissionResultResponse>> getSubmissions(
@@ -46,6 +46,6 @@ public class SubmissionController {
         if (problemId != null) {
             return ResponseEntity.ok(submissionService.getSubmissionsByProblem(problemId));
         }
-        return ResponseEntity.badRequest().build();
+        return ResponseEntity.ok(submissionService.getAllSubmissions());
     }
 }

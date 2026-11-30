@@ -44,8 +44,7 @@ export default function PlagiarismDashboard() {
       .then((list) => {
         if (controller.signal.aborted || list.length === 0) return;
         setProblems(list);
-        const currentParam = new URLSearchParams(window.location.search).get('problemId');
-        if (currentParam && !list.some((p) => String(p.id) === String(currentParam))) {
+        if (paramProblemId && !list.some((p) => String(p.id) === String(paramProblemId))) {
           setSearchParams({ problemId: String(list[0].id) }, { replace: true });
         }
       })
@@ -53,7 +52,7 @@ export default function PlagiarismDashboard() {
         // Keep MOCK_PROBLEMS selector options if backend is offline
       });
     return () => controller.abort();
-  }, [setSearchParams]);
+  }, [paramProblemId, setSearchParams]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -72,18 +71,14 @@ export default function PlagiarismDashboard() {
       .catch((err) => {
         if (err?.name === 'AbortError' || controller.signal.aborted) return;
 
-        if (err?.isNetworkError || err?.status === 404) {
+        if (err?.isNetworkError) {
           const mockPairs = [...getMockPlagiarismPairs(selectedProblemId)].sort(
             (a, b) => (b.similarityPercent || 0) - (a.similarityPercent || 0)
           );
           setPairs(mockPairs);
           setSelectedPair(mockPairs[0] || null);
           setError(null);
-          setFallbackReason(
-            err?.status === 404
-              ? 'Backend plagiarism endpoint returned 404 (pending backend implementation).'
-              : 'Backend API is unreachable.'
-          );
+          setFallbackReason('Backend API is unreachable.');
         } else {
           setPairs([]);
           setSelectedPair(null);

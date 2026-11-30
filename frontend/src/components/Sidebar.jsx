@@ -11,11 +11,17 @@ import { useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { ROLES, useRole } from '../context/roleUtils';
 
-const STUDENT_NAV = [
-  { to: '/problems', label: 'Problems', icon: ListChecks },
-  { to: '/workspace/1', label: 'Coding Workspace', icon: Code2, matchPrefix: '/workspace' },
-  { to: '/submissions', label: 'Submissions', icon: History },
-];
+function getWorkspaceNavTarget() {
+  try {
+    const lastId = window.localStorage.getItem('codejudge_last_problem_id');
+    if (lastId && /^\d+$/.test(lastId)) {
+      return `/workspace/${lastId}`;
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return '/problems';
+}
 
 const INSTRUCTOR_NAV = [
   { to: '/instructor', label: 'Instructor Hub', icon: ShieldAlert, end: true },
@@ -25,7 +31,12 @@ const INSTRUCTOR_NAV = [
 function SidebarNavContent({ onNavigate }) {
   const { role } = useRole();
   const { pathname } = useLocation();
-  const navItems = role === ROLES.INSTRUCTOR ? INSTRUCTOR_NAV : STUDENT_NAV;
+  const studentNav = [
+    { to: '/problems', label: 'Problems', icon: ListChecks },
+    { to: getWorkspaceNavTarget(), label: 'Coding Workspace', icon: Code2, matchPrefix: '/workspace' },
+    { to: '/submissions', label: 'Submissions', icon: History },
+  ];
+  const navItems = role === ROLES.INSTRUCTOR ? INSTRUCTOR_NAV : studentNav;
   const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
 
   return (

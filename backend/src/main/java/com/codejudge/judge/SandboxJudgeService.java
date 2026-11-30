@@ -50,10 +50,29 @@ public class SandboxJudgeService implements JudgeService {
 
     @Override
     public JudgeResult evaluate(String language, String sourceCode, List<TestCaseInput> testCases) {
+        return evaluate(language, sourceCode, testCases, null, null);
+    }
+
+    @Override
+    public JudgeResult evaluate(
+            String language,
+            String sourceCode,
+            List<TestCaseInput> testCases,
+            Integer timeLimitMs,
+            Integer memoryLimitMb) {
         if (sourceCode == null) {
             throw new IllegalArgumentException("Source code must not be null");
         }
-        LanguageRunner runner = resolveRunner(language);
+        long maxRunMs = Math.max(100L, properties.getRunTimeoutSeconds() * 1000L);
+        long effectiveRunTimeoutMs = timeLimitMs == null
+                ? maxRunMs
+                : Math.max(100L, Math.min(timeLimitMs, maxRunMs));
+        int maxMemMb = Math.max(32, properties.getJavaMaxMemoryMb());
+        int effectiveJavaMemoryMb = memoryLimitMb == null
+                ? maxMemMb
+                : Math.max(32, Math.min(memoryLimitMb, maxMemMb));
+
+        LanguageRunner runner = resolveRunner(language, effectiveJavaMemoryMb);
 
         if (sourceCode.getBytes(StandardCharsets.UTF_8).length > properties.getMaxSourceCodeBytes()) {
             return new JudgeResult(
@@ -69,6 +88,9 @@ public class SandboxJudgeService implements JudgeService {
         }
 
         List<TestCaseInput> cases = testCases == null ? List.of() : testCases;
+        if (cases.isEmpty()) {
+            return new JudgeResult("RUNTIME_ERROR", 0L, "No test cases configured for problem.", List.of());
+        }
 
         Path tempDir = null;
         try {
@@ -88,7 +110,8 @@ public class SandboxJudgeService implements JudgeService {
             String overallVerdict = "ACCEPTED";
 
             for (int i = 0; i < cases.size(); i++) {
-                TestCaseOutcome outcome = runSingleTestCase(tempDir, runner, i + 1, cases.get(i));
+                TestCaseOutcome outcome = runSingleTestCase(
+                        tempDir, runner, i + 1, cases.get(i), effectiveRunTimeoutMs);
                 outcomes.add(outcome);
                 totalTimeMs += outcome.executionTimeMs();
                 if (!outcome.passed() && "ACCEPTED".equals(overallVerdict)) {
@@ -104,12 +127,12 @@ public class SandboxJudgeService implements JudgeService {
         }
     }
 
-    private LanguageRunner resolveRunner(String language) {
+    private LanguageRunner resolveRunner(String language, int effectiveJavaMemoryMb) {
         if (language == null) {
             throw new IllegalArgumentException("Unsupported language: null");
         }
         return switch (language.trim().toUpperCase(Locale.ROOT)) {
-            case "JAVA" -> new JavaRunner(properties);
+            case "JAVA" -> new JavaRunner(effectiveJavaMemoryMb);
             case "C" -> new CRunner();
             case "PYTHON" -> new PythonRunner();
             default -> throw new IllegalArgumentException("Unsupported language: " + language);
@@ -119,7 +142,11 @@ public class SandboxJudgeService implements JudgeService {
     private CompileOutcome compile(Path tempDir, List<String> compileCommand, String compilerMissingMessage) {
         ProcessBuilder pb = new ProcessBuilder(compileCommand).directory(tempDir.toFile());
         try {
-            ProcessResult result = executeProcess(pb, null, properties.getCompileTimeoutSeconds());
+            long compileTimeoutMs = Math.max(1000L, properties.getCompileTimeoutSeconds() * 1000L);
+            ProcessResult result = executeProcess(pb, null, compileTimeoutMs);
+            if (result.outputLimitExceeded()) {
+                return new CompileOutcome(false, "Compilation output limit exceeded.");
+            }
             if (result.timedOut()) {
                 return new CompileOutcome(false,
                         "Compilation timed out after " + properties.getCompileTimeoutSeconds() + " seconds.");
@@ -140,13 +167,13 @@ public class SandboxJudgeService implements JudgeService {
     }
 
     private TestCaseOutcome runSingleTestCase(
-            Path tempDir, LanguageRunner runner, int index, TestCaseInput testCase) {
+            Path tempDir, LanguageRunner runner, int index, TestCaseInput testCase, long timeoutMs) {
         String input = testCase.input() == null ? "" : testCase.input();
         String expected = testCase.expectedOutput() == null ? "" : testCase.expectedOutput();
 
         ProcessBuilder pb = runner.buildRunProcess(tempDir);
         try {
-            ProcessResult result = executeProcess(pb, input, properties.getRunTimeoutSeconds());
+            ProcessResult result = executeProcess(pb, input, timeoutMs);
 
             if (result.outputLimitExceeded()) {
                 return new TestCaseOutcome(index, false, "RUNTIME_ERROR", result.elapsedMs(),
@@ -179,7 +206,7 @@ public class SandboxJudgeService implements JudgeService {
         }
     }
 
-    private ProcessResult executeProcess(ProcessBuilder pb, String stdinInput, int timeoutSeconds)
+    private ProcessResult executeProcess(ProcessBuilder pb, String stdinInput, long timeoutMs)
             throws IOException, InterruptedException {
         long startNanos = System.nanoTime();
         Process process = pb.start();
@@ -213,7 +240,7 @@ public class SandboxJudgeService implements JudgeService {
 
             boolean finished;
             try {
-                finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+                finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 terminateProcessAndReaders(process, stdoutFuture, stderrFuture, executor);
                 throw e;

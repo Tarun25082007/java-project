@@ -6,17 +6,17 @@ import Sidebar from './Sidebar';
 
 export default function AppLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { role, setRole } = useRole();
+  const { setRole } = useRole();
   const { pathname } = useLocation();
 
   useEffect(() => {
     const isInstructorPath = pathname.startsWith('/instructor');
-    if (isInstructorPath && role !== ROLES.INSTRUCTOR) {
+    if (isInstructorPath) {
       setRole(ROLES.INSTRUCTOR);
-    } else if (!isInstructorPath && role !== ROLES.STUDENT && pathname !== '/') {
+    } else if (pathname !== '/') {
       setRole(ROLES.STUDENT);
     }
-  }, [pathname, role, setRole]);
+  }, [pathname, setRole]);
 
   return (
     <div className="flex min-h-screen bg-canvas text-text-primary">

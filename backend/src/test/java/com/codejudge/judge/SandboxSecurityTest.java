@@ -3,6 +3,7 @@ package com.codejudge.judge;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -233,5 +234,51 @@ class SandboxSecurityTest {
         assertFalse(result.testCaseResults().getFirst().passed());
         assertEquals("RUNTIME_ERROR", result.testCaseResults().getFirst().verdict());
         assertEquals("Output limit exceeded", result.testCaseResults().getFirst().actualOutput());
+    }
+
+    @Test
+    void evaluate_bypassVectors_blockedBeforeExecution() {
+        String virtualThreadJava = """
+                public class Main {
+                    public static void main(String[] args) {
+                        Thread.ofVirtual().start(() -> {});
+                    }
+                }
+                """;
+        JudgeResult vtRes = judgeService.evaluate("JAVA", virtualThreadJava, List.of(new TestCaseInput("", "")));
+        assertEquals("RUNTIME_ERROR", vtRes.verdict());
+        assertEquals(CodeSecurityScanner.SECURITY_VIOLATION_MESSAGE, vtRes.compileOutput());
+
+        String angleIncludeC = """
+                #include </etc/passwd>
+                int main() { return 0; }
+                """;
+        JudgeResult cRes = judgeService.evaluate("C", angleIncludeC, List.of(new TestCaseInput("", "")));
+        assertEquals("RUNTIME_ERROR", cRes.verdict());
+        assertEquals(CodeSecurityScanner.SECURITY_VIOLATION_MESSAGE, cRes.compileOutput());
+
+        String fromOsPython = """
+                from os import system
+                system("echo hi")
+                """;
+        JudgeResult pyRes = judgeService.evaluate("PYTHON", fromOsPython, List.of(new TestCaseInput("", "")));
+        assertEquals("RUNTIME_ERROR", pyRes.verdict());
+        assertEquals(CodeSecurityScanner.SECURITY_VIOLATION_MESSAGE, pyRes.compileOutput());
+    }
+
+    @Test
+    void submitJob_exceedingQueueCap_throwsRejectedExecutionException() {
+        JudgeMetrics metrics = new JudgeMetrics();
+        metrics.incrementQueued();
+        JudgeProperties props = new JudgeProperties() {
+            @Override
+            public int getMaxQueuedJobs() {
+                return 1;
+            }
+        };
+        JudgeExecutionManager manager = new JudgeExecutionManager(judgeService, metrics, props);
+
+        assertThrows(RejectedExecutionException.class, () ->
+                manager.submitJob("JAVA", "public class Main {}", List.of(new TestCaseInput("", ""))));
     }
 }

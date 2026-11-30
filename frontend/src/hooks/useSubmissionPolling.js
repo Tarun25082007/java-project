@@ -129,12 +129,11 @@ export function useSubmissionPolling() {
 
         setSubmission(created);
         setSubmitting(false);
+        saveSessionSubmission(created);
 
         if (String(created.verdict).toUpperCase() === 'PENDING') {
           setPolling(true);
           startPolling(created.id, runId, Date.now(), 450);
-        } else {
-          saveSessionSubmission(created);
         }
       } catch (err) {
         if (

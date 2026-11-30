@@ -24,6 +24,9 @@ public class JudgeProperties {
     @Value("${judge.max-source-code-bytes:65536}")
     private int maxSourceCodeBytes = 65_536;
 
+    @Value("${judge.max-queued-jobs:64}")
+    private int maxQueuedJobs = 64;
+
     public JudgeProperties() {
     }
 
@@ -49,5 +52,9 @@ public class JudgeProperties {
 
     public int getMaxSourceCodeBytes() {
         return maxSourceCodeBytes;
+    }
+
+    public int getMaxQueuedJobs() {
+        return maxQueuedJobs;
     }
 }

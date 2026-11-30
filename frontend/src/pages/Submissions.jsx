@@ -1,5 +1,5 @@
-import { ArrowRight, Clock, Info, RefreshCw, Search } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, ArrowRight, Clock, RefreshCw, Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
@@ -9,20 +9,63 @@ import {
   loadSessionSubmissions,
   MOCK_SUBMISSIONS,
 } from '../data/mockSubmissions';
-import { getSubmissionResult } from '../services/api';
+import { getSubmissionResult, getSubmissions } from '../services/api';
 
 export default function Submissions() {
   const [sessionSubmissions] = useState(() => loadSessionSubmissions());
+  const [liveSubmissions, setLiveSubmissions] = useState([]);
+  const [loadingList, setLoadingList] = useState(true);
+  const [usingMockFallback, setUsingMockFallback] = useState(false);
+  const [listError, setListError] = useState(null);
+  const [reloadTick, setReloadTick] = useState(0);
+
   const [lookupId, setLookupId] = useState('');
-  const [selectedSubmission, setSelectedSubmission] = useState(
-    () => sessionSubmissions[0] || MOCK_SUBMISSIONS[0] || null
-  );
-  const [selectedIsMock, setSelectedIsMock] = useState(
-    () => sessionSubmissions.length === 0
-  );
+  const [selectedSubmission, setSelectedSubmission] = useState(null);
+  const [selectedIsMock, setSelectedIsMock] = useState(false);
 
   const [loadingLookup, setLoadingLookup] = useState(false);
   const [lookupError, setLookupError] = useState(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    getSubmissions({ signal: controller.signal })
+      .then((list) => {
+        if (controller.signal.aborted) return;
+        setLiveSubmissions(list);
+        setUsingMockFallback(false);
+        setListError(null);
+        setSelectedSubmission((prev) => prev || list[0] || sessionSubmissions[0] || null);
+        setSelectedIsMock(false);
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
+        if (err?.isNetworkError) {
+          setUsingMockFallback(true);
+          setListError(null);
+          setSelectedSubmission(
+            (prev) => prev || sessionSubmissions[0] || MOCK_SUBMISSIONS[0] || null
+          );
+          setSelectedIsMock(sessionSubmissions.length === 0);
+        } else {
+          setListError(err?.message || 'Failed to load submission history.');
+          setUsingMockFallback(false);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingList(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [reloadTick, sessionSubmissions]);
+
+  const handleRefreshList = () => {
+    setLoadingList(true);
+    setListError(null);
+    setReloadTick((prev) => prev + 1);
+  };
 
   const handleLookupSubmit = async (event) => {
     event.preventDefault();
@@ -71,6 +114,9 @@ export default function Submissions() {
       const updated = await getSubmissionResult(selectedSubmission.id);
       setSelectedSubmission(updated);
       setSelectedIsMock(false);
+      setLiveSubmissions((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
     } catch (err) {
       setLookupError(err?.message || `Failed to refresh submission #${selectedSubmission.id}.`);
     } finally {
@@ -78,27 +124,56 @@ export default function Submissions() {
     }
   };
 
+  const displayedLiveOrSession =
+    liveSubmissions.length > 0 ? liveSubmissions : sessionSubmissions;
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      <div>
-        <h2 className="text-lg font-semibold text-text-primary">
-          Submission Results
-        </h2>
-        <p className="text-sm text-text-secondary">
-          Inspect live submission verdicts by ID via <code className="font-mono text-xs text-accent">GET /api/submissions/&#123;id&#125;</code> or review recent items.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-text-primary">
+            Submission Results
+          </h2>
+          <p className="text-sm text-text-secondary">
+            Inspect live submission history via <code className="font-mono text-xs text-accent">GET /api/submissions</code> or look up a specific ID.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleRefreshList}
+          disabled={loadingList}
+          className="inline-flex items-center gap-2 self-start rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card-hover disabled:opacity-50 sm:self-auto"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          Refresh History
+        </button>
       </div>
 
-      <div
-        role="status"
-        className="flex items-start gap-2.5 rounded-xl border border-accent/25 bg-accent-muted/30 px-4 py-3 text-xs text-text-secondary"
-      >
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-        <p>
-          A global server-side submission history endpoint is pending backend integration.
-          Submissions created in this browser session are cached locally, alongside sample mock records.
-        </p>
-      </div>
+      {usingMockFallback ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/30 bg-warning-muted/40 px-4 py-3 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+            <p className="text-text-primary">
+              <strong className="text-warning">Offline Fallback:</strong> Backend API is unreachable. Showing session cache and sample mock submissions.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleRefreshList}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-warning/40 bg-card px-3 py-1.5 font-medium text-text-primary hover:bg-card-hover"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            Retry Live API
+          </button>
+        </div>
+      ) : null}
 
       <form
         onSubmit={handleLookupSubmit}
@@ -130,18 +205,30 @@ export default function Submissions() {
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-5">
-          {sessionSubmissions.length > 0 ? (
+          {loadingList ? (
+            <LoadingSkeleton rows={4} label="Loading submission history" />
+          ) : listError ? (
+            <ErrorState
+              title="Unable to load submission history"
+              message={listError}
+              onRetry={handleRefreshList}
+            />
+          ) : displayedLiveOrSession.length > 0 ? (
             <Card>
               <CardHeader>
-                <CardTitle>This Session ({sessionSubmissions.length})</CardTitle>
+                <CardTitle>
+                  {liveSubmissions.length > 0
+                    ? `Recent Submissions (${liveSubmissions.length})`
+                    : `This Session (${sessionSubmissions.length})`}
+                </CardTitle>
               </CardHeader>
               <CardBody className="divide-y divide-border-subtle p-0">
-                {sessionSubmissions.map((item) => {
+                {displayedLiveOrSession.map((item) => {
                   const active =
                     selectedSubmission?.id === item.id && !selectedIsMock;
                   return (
                     <button
-                      key={`session-${item.id}`}
+                      key={`sub-${item.id}`}
                       type="button"
                       onClick={() => handleSelectItem(item, false)}
                       className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
@@ -152,8 +239,66 @@ export default function Submissions() {
                         <p className="font-mono text-xs font-semibold text-text-primary">
                           Submission #{item.id} · Problem #{item.problemId}
                         </p>
-                        <p className="mt-0.5 text-xs text-text-secondary">
-                          {item.studentName} · {item.language}
+                        <p className="mt-0.5 flex items-center gap-2 text-xs text-text-secondary">
+                          <span>{item.studentName}</span>
+                          <span>·</span>
+                          <span>{item.language}</span>
+                          {item.executionTimeMs != null ? (
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                              {item.executionTimeMs}ms
+                            </span>
+                          ) : null}
+                        </p>
+                      </div>
+                      <VerdictBadge verdict={item.verdict} />
+                    </button>
+                  );
+                })}
+              </CardBody>
+            </Card>
+          ) : !usingMockFallback ? (
+            <EmptyState
+              title="No submissions yet"
+              description="Submit a solution from a problem workspace to see verdicts here."
+            />
+          ) : null}
+
+          {usingMockFallback ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Sample Mock Submissions</CardTitle>
+                <span className="rounded bg-warning-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-warning">
+                  Mock Data
+                </span>
+              </CardHeader>
+              <CardBody className="divide-y divide-border-subtle p-0">
+                {MOCK_SUBMISSIONS.map((item) => {
+                  const active =
+                    selectedSubmission?.id === item.id && selectedIsMock;
+                  return (
+                    <button
+                      key={`mock-${item.id}`}
+                      type="button"
+                      onClick={() => handleSelectItem(item, true)}
+                      className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+                        active ? 'bg-accent-muted/40' : 'hover:bg-card-hover/60'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs font-semibold text-text-primary">
+                          Submission #{item.id} · Problem #{item.problemId}
+                        </p>
+                        <p className="mt-0.5 flex items-center gap-2 text-xs text-text-secondary">
+                          <span>{item.studentName}</span>
+                          <span>·</span>
+                          <span>{item.language}</span>
+                          {item.executionTimeMs != null ? (
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                              {item.executionTimeMs}ms
+                            </span>
+                          ) : null}
                         </p>
                       </div>
                       <VerdictBadge verdict={item.verdict} />
@@ -163,49 +308,6 @@ export default function Submissions() {
               </CardBody>
             </Card>
           ) : null}
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Sample Mock Submissions</CardTitle>
-              <span className="rounded bg-warning-muted px-2 py-0.5 text-[10px] font-semibold uppercase text-warning">
-                Mock Data
-              </span>
-            </CardHeader>
-            <CardBody className="divide-y divide-border-subtle p-0">
-              {MOCK_SUBMISSIONS.map((item) => {
-                const active =
-                  selectedSubmission?.id === item.id && selectedIsMock;
-                return (
-                  <button
-                    key={`mock-${item.id}`}
-                    type="button"
-                    onClick={() => handleSelectItem(item, true)}
-                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-                      active ? 'bg-accent-muted/40' : 'hover:bg-card-hover/60'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="font-mono text-xs font-semibold text-text-primary">
-                        Submission #{item.id} · Problem #{item.problemId}
-                      </p>
-                      <p className="mt-0.5 flex items-center gap-2 text-xs text-text-secondary">
-                        <span>{item.studentName}</span>
-                        <span>·</span>
-                        <span>{item.language}</span>
-                        {item.executionTimeMs != null ? (
-                          <span className="inline-flex items-center gap-1 tabular-nums">
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                            {item.executionTimeMs}ms
-                          </span>
-                        ) : null}
-                      </p>
-                    </div>
-                    <VerdictBadge verdict={item.verdict} />
-                  </button>
-                );
-              })}
-            </CardBody>
-          </Card>
         </div>
 
         <div className="lg:col-span-7">

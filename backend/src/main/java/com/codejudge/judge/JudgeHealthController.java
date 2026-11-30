@@ -1,5 +1,6 @@
 package com.codejudge.judge;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,6 +18,7 @@ import java.util.concurrent.CompletableFuture;
 
 @RestController
 @RequestMapping("/api/judge")
+@ConditionalOnProperty(name = "judge.diagnostics.enabled", havingValue = "true", matchIfMissing = false)
 public class JudgeHealthController {
 
     private static final Set<String> SUPPORTED_LANGUAGES = Set.of("JAVA", "C", "PYTHON");

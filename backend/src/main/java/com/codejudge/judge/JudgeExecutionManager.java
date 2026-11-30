@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -20,6 +21,7 @@ public class JudgeExecutionManager {
 
     private final JudgeService judgeService;
     private final JudgeMetrics metrics;
+    private final JudgeProperties properties;
     private final ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore concurrencySemaphore;
 
@@ -36,6 +38,7 @@ public class JudgeExecutionManager {
             JudgeService judgeService, JudgeMetrics metrics, JudgeProperties properties) {
         this.judgeService = judgeService;
         this.metrics = metrics;
+        this.properties = properties;
         this.concurrencySemaphore = new Semaphore(properties.getMaxConcurrentJobs());
     }
 
@@ -57,6 +60,23 @@ public class JudgeExecutionManager {
      */
     public CompletableFuture<JudgeResult> submitJob(
             String language, String sourceCode, List<TestCaseInput> testCases) {
+        return submitJob(language, sourceCode, testCases, null, null);
+    }
+
+    /**
+     * Queues a judge evaluation with per-problem limits on a Virtual Thread, bounded by queue and concurrency caps.
+     */
+    public CompletableFuture<JudgeResult> submitJob(
+            String language,
+            String sourceCode,
+            List<TestCaseInput> testCases,
+            Integer timeLimitMs,
+            Integer memoryLimitMb) {
+        if (metrics.snapshot().queuedJobs() >= properties.getMaxQueuedJobs()) {
+            throw new RejectedExecutionException(
+                    "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
+        }
+
         int testCount = testCases == null ? 0 : testCases.size();
         metrics.incrementQueued();
 
@@ -75,7 +95,8 @@ public class JudgeExecutionManager {
                     log.info("Starting judge evaluation: language={}, testCases={}", language, testCount);
 
                     long startNanos = System.nanoTime();
-                    JudgeResult result = judgeService.evaluate(language, sourceCode, testCases);
+                    JudgeResult result = judgeService.evaluate(
+                            language, sourceCode, testCases, timeLimitMs, memoryLimitMb);
                     long wallTimeMs = (System.nanoTime() - startNanos) / 1_000_000L;
 
                     metrics.recordCompletion(result);

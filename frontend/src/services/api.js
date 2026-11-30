@@ -231,6 +231,24 @@ export async function getSubmissionResult(id, { signal } = {}) {
   return validateSubmissionResult(data);
 }
 
+export async function getSubmissions({ problemId, signal } = {}) {
+  let query = '';
+  if (problemId !== undefined && problemId !== null && problemId !== '') {
+    const numericId = Number(problemId);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      throw new ApiError('Invalid problem ID for submissions.', { status: 400 });
+    }
+    query = `?problemId=${numericId}`;
+  }
+  const data = await requestJson(`/api/submissions${query}`, { signal });
+  if (!Array.isArray(data)) {
+    throw new ApiError('Invalid submissions list response from server.', {
+      status: 502,
+    });
+  }
+  return data.map(validateSubmissionResult);
+}
+
 export async function getPlagiarismReport(problemId, { signal } = {}) {
   const numericId = Number(problemId);
   if (!Number.isInteger(numericId) || numericId <= 0) {

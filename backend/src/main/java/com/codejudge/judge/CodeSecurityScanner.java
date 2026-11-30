@@ -30,7 +30,13 @@ public final class CodeSecurityScanner {
             Pattern.compile("\\bScriptEngineManager\\b"),
             Pattern.compile("\\bnew\\s+Thread\\b"),
             Pattern.compile("\\bExecutors\\s*\\."),
-            Pattern.compile("\\bForkJoinPool\\b")
+            Pattern.compile("\\bForkJoinPool\\b"),
+            Pattern.compile("\\bThread\\s*\\.\\s*(?:ofVirtual|ofPlatform|startVirtualThread)\\b"),
+            Pattern.compile("\\bProcessHandle\\b"),
+            Pattern.compile("\\bMethodHandles\\b"),
+            Pattern.compile("\\bUnsafe\\b"),
+            Pattern.compile("\\bURLClassLoader\\b"),
+            Pattern.compile("\\bjavax\\s*\\.\\s*script\\b")
     );
 
     private static final List<Pattern> C_BLOCKED_PATTERNS = List.of(
@@ -46,13 +52,23 @@ public final class CodeSecurityScanner {
             Pattern.compile("sys/socket\\.h"),
             Pattern.compile("dlfcn\\.h"),
             Pattern.compile("##"),
-            Pattern.compile("#\\s*include\\s*\"")
+            Pattern.compile("#\\s*include\\s*\""),
+            Pattern.compile("#\\s*include\\s*<\\s*[/\\\\.]"),
+            Pattern.compile("<\\s*unistd\\.h\\s*>"),
+            Pattern.compile("<\\s*fcntl\\.h\\s*>"),
+            Pattern.compile("\\b(?:open|unlink|chmod|kill)\\s*\\(")
     );
 
     private static final List<Pattern> PYTHON_BLOCKED_PATTERNS = List.of(
             Pattern.compile("\\bos\\s*\\.\\s*system\\b"),
             Pattern.compile("\\bos\\s*\\.\\s*popen\\b"),
             Pattern.compile("\\bos\\s*\\.\\s*remove\\b"),
+            Pattern.compile("\\bfrom\\s+os\\s+import\\b"),
+            Pattern.compile("\\bos\\s*\\."),
+            Pattern.compile("\\bsys\\s*\\.\\s*modules\\b"),
+            Pattern.compile("\\b(?:globals|locals|vars|breakpoint)\\s*\\("),
+            Pattern.compile("__subclasses__"),
+            Pattern.compile("__globals__"),
             Pattern.compile("\\bsubprocess\\b"),
             Pattern.compile("\\beval\\s*\\("),
             Pattern.compile("\\bexec\\s*\\("),

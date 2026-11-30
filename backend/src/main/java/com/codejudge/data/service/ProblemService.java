@@ -9,19 +9,31 @@ import com.codejudge.data.exception.ResourceNotFoundException;
 import com.codejudge.data.model.Problem;
 import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
+import com.codejudge.data.repository.SubmissionRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Set;
 
 @Service
 @Transactional
 public class ProblemService {
 
+    private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
+
     private final ProblemRepository problemRepository;
+    private final SubmissionRepository submissionRepository;
 
     public ProblemService(ProblemRepository problemRepository) {
+        this(problemRepository, null);
+    }
+
+    @Autowired
+    public ProblemService(ProblemRepository problemRepository, SubmissionRepository submissionRepository) {
         this.problemRepository = problemRepository;
+        this.submissionRepository = submissionRepository;
     }
 
     @Transactional(readOnly = true)
@@ -104,6 +116,9 @@ public class ProblemService {
         if (!problemRepository.existsById(id)) {
             throw new ResourceNotFoundException("Problem not found with id: " + id);
         }
+        if (submissionRepository != null) {
+            submissionRepository.deleteByProblemId(id);
+        }
         problemRepository.deleteById(id);
     }
 
@@ -125,6 +140,22 @@ public class ProblemService {
         }
         if (request.difficulty() == null || request.difficulty().isBlank()) {
             throw new BadRequestException("Problem difficulty is required (EASY, MEDIUM, HARD)");
+        }
+        String normalizedDifficulty = request.difficulty().trim().toUpperCase();
+        if (!VALID_DIFFICULTIES.contains(normalizedDifficulty)) {
+            throw new BadRequestException("Problem difficulty must be EASY, MEDIUM, or HARD");
+        }
+        if (request.timeLimitMs() != null && (request.timeLimitMs() < 100 || request.timeLimitMs() > 15000)) {
+            throw new BadRequestException("Time limit must be between 100 and 15000 ms");
+        }
+        if (request.memoryLimitMb() != null && (request.memoryLimitMb() < 16 || request.memoryLimitMb() > 1024)) {
+            throw new BadRequestException("Memory limit must be between 16 and 1024 MB");
+        }
+        long validTestCases = request.testCases() == null ? 0 : request.testCases().stream()
+                .filter(tc -> tc != null && tc.input() != null && tc.expectedOutput() != null)
+                .count();
+        if (validTestCases == 0) {
+            throw new BadRequestException("At least one valid test case is required");
         }
     }
 

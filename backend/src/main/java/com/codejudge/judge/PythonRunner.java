@@ -41,7 +41,7 @@ public final class PythonRunner implements LanguageRunner {
 
     @Override
     public ProcessBuilder buildRunProcess(Path workDir) {
-        return new ProcessBuilder(pythonExecutable, "-u", "main.py")
+        return new ProcessBuilder(pythonExecutable, "-I", "-u", "main.py")
                 .directory(workDir.toFile());
     }
 }

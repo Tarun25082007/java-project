@@ -10,6 +10,7 @@ import com.codejudge.data.model.Submission;
 import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
 import com.codejudge.data.repository.SubmissionRepository;
+import com.codejudge.data.service.SubmissionService;
 import com.codejudge.judge.JudgeExecutionManager;
 import com.codejudge.judge.JudgeResult;
 import com.codejudge.judge.TestCaseOutcome;
@@ -73,7 +74,7 @@ class SubmissionServiceTest {
             return s;
         });
 
-        when(judgeExecutionManager.submitJob(anyString(), anyString(), anyList()))
+        when(judgeExecutionManager.submitJob(anyString(), anyString(), anyList(), any(), any()))
                 .thenReturn(new CompletableFuture<>());
 
         SubmissionRequest request = new SubmissionRequest(1L, "Alice", "JAVA", "class Main {}");
@@ -88,7 +89,8 @@ class SubmissionServiceTest {
         assertEquals("PENDING", response.verdict());
 
         verify(submissionRepository, times(1)).save(any(Submission.class));
-        verify(judgeExecutionManager, times(1)).submitJob(eq("JAVA"), eq("class Main {}"), anyList());
+        verify(judgeExecutionManager, times(1))
+                .submitJob(eq("JAVA"), eq("class Main {}"), anyList(), eq(2000), eq(256));
     }
 
     @Test
@@ -98,7 +100,7 @@ class SubmissionServiceTest {
         SubmissionRequest request = new SubmissionRequest(999L, "Alice", "JAVA", "class Main {}");
 
         assertThrows(ResourceNotFoundException.class, () -> submissionService.createSubmission(request));
-        verify(judgeExecutionManager, never()).submitJob(anyString(), anyString(), anyList());
+        verify(judgeExecutionManager, never()).submitJob(anyString(), anyString(), anyList(), any(), any());
     }
 
     @Test
@@ -108,6 +110,9 @@ class SubmissionServiceTest {
 
         SubmissionRequest nullCode = new SubmissionRequest(1L, "Alice", "JAVA", null);
         assertThrows(BadRequestException.class, () -> submissionService.createSubmission(nullCode));
+
+        SubmissionRequest unsupportedLang = new SubmissionRequest(1L, "Alice", "RUST", "fn main() {}");
+        assertThrows(BadRequestException.class, () -> submissionService.createSubmission(unsupportedLang));
     }
 
     @Test
@@ -123,18 +128,21 @@ class SubmissionServiceTest {
 
         when(submissionRepository.findById(42L)).thenReturn(Optional.of(submission));
 
-        TestCase tc1 = TestCase.builder().id(101L).input("in").expectedOutput("out").sample(true).build();
-        List<TestCase> testCases = List.of(tc1);
+        TestCase tc1 = TestCase.builder().id(101L).input("in1").expectedOutput("out1").sample(true).build();
+        TestCase tc2 = TestCase.builder().id(102L).input("in2").expectedOutput("out2").sample(false).build();
+        List<TestCase> testCases = List.of(tc1, tc2);
 
-        TestCaseOutcome outcome = new TestCaseOutcome(0, true, "ACCEPTED", 45L, "out", "out");
-        JudgeResult judgeResult = new JudgeResult("ACCEPTED", 45L, "", List.of(outcome));
+        TestCaseOutcome outcome1 = new TestCaseOutcome(1, true, "ACCEPTED", 45L, "out1", "out1");
+        TestCaseOutcome outcome2 = new TestCaseOutcome(2, true, "ACCEPTED", 50L, "out2", "out2");
+        JudgeResult judgeResult = new JudgeResult("ACCEPTED", 95L, "", List.of(outcome1, outcome2));
 
         submissionService.handleJudgeCompletion(42L, testCases, judgeResult, null);
 
         assertEquals("ACCEPTED", submission.getVerdict());
-        assertEquals(45L, submission.getExecutionTimeMs());
-        assertEquals(1, submission.getTestCaseResults().size());
+        assertEquals(95L, submission.getExecutionTimeMs());
+        assertEquals(2, submission.getTestCaseResults().size());
         assertEquals(101L, submission.getTestCaseResults().get(0).getTestCaseId());
+        assertEquals(102L, submission.getTestCaseResults().get(1).getTestCaseId());
         assertTrue(submission.getTestCaseResults().get(0).getPassed());
         verify(submissionRepository, times(1)).save(submission);
     }

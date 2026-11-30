@@ -5,12 +5,14 @@ import com.codejudge.common.dto.SubmissionRequest;
 import com.codejudge.common.dto.SubmissionResultResponse;
 import com.codejudge.common.dto.TestCaseResultResponse;
 import com.codejudge.data.controller.SubmissionController;
+import com.codejudge.data.exception.BadRequestException;
+import com.codejudge.data.exception.ResourceNotFoundException;
 import com.codejudge.data.service.SubmissionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
@@ -27,7 +29,7 @@ class SubmissionControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private SubmissionService submissionService;
 
     @Test
@@ -71,5 +73,43 @@ class SubmissionControllerTest {
                 .andExpect(jsonPath("$.verdict").value("ACCEPTED"))
                 .andExpect(jsonPath("$.executionTimeMs").value(100))
                 .andExpect(jsonPath("$.testCaseResults[0].passed").value(true));
+    }
+
+    @Test
+    void getSubmissions_globalAndByProblem_returns200Ok() throws Exception {
+        SubmissionResultResponse item = new SubmissionResultResponse(
+                42L, 1L, "Alice", "JAVA", "ACCEPTED", 80L, "", List.of());
+        when(submissionService.getAllSubmissions()).thenReturn(List.of(item));
+        when(submissionService.getSubmissionsByProblem(1L)).thenReturn(List.of(item));
+
+        mockMvc.perform(get("/api/submissions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(42));
+
+        mockMvc.perform(get("/api/submissions").param("problemId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].problemId").value(1));
+    }
+
+    @Test
+    void getSubmissionResult_notFound_returns404() throws Exception {
+        when(submissionService.getSubmissionResult(999L))
+                .thenThrow(new ResourceNotFoundException("Submission not found with id: 999"));
+
+        mockMvc.perform(get("/api/submissions/999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
+    void submitCode_badRequest_returns400() throws Exception {
+        when(submissionService.createSubmission(any(SubmissionRequest.class)))
+                .thenThrow(new BadRequestException("Unsupported language: RUST"));
+
+        mockMvc.perform(post("/api/submissions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"problemId\":1,\"studentName\":\"Alice\",\"language\":\"RUST\",\"sourceCode\":\"fn main(){}\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
     }
 }

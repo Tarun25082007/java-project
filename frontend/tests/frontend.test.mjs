@@ -21,6 +21,7 @@ import {
   getProblemById,
   getProblems,
   getSubmissionResult,
+  getSubmissions,
 } from '../src/services/api.js';
 import {
   CODE_TEMPLATES,
@@ -234,6 +235,44 @@ describe('API service contract validation and error handling', () => {
     await assert.rejects(
       () => getProblems(),
       (err) => err instanceof ApiError && err.isNetworkError === true
+    );
+  });
+
+  it('validates GET /api/submissions and GET /api/submissions?problemId=1', async () => {
+    const requestedUrls = [];
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [
+          {
+            id: 55,
+            problemId: 1,
+            studentName: 'Alice',
+            language: 'JAVA',
+            verdict: 'ACCEPTED',
+            executionTimeMs: 42,
+            compileOutput: '',
+            testCaseResults: [],
+          },
+        ],
+      };
+    };
+
+    const all = await getSubmissions();
+    assert.equal(all.length, 1);
+    assert.equal(all[0].id, 55);
+    assert.match(requestedUrls[0], /\/api\/submissions$/);
+
+    const byProblem = await getSubmissions({ problemId: 1 });
+    assert.equal(byProblem.length, 1);
+    assert.match(requestedUrls[1], /\/api\/submissions\?problemId=1$/);
+
+    await assert.rejects(
+      () => getSubmissions({ problemId: -5 }),
+      (err) => err instanceof ApiError && err.status === 400
     );
   });
 });

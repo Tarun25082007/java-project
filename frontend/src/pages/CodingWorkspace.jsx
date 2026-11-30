@@ -50,6 +50,7 @@ function CodingWorkspaceContent({ id }) {
   const [leftWidthPercent, setLeftWidthPercent] = useState(42);
   const splitContainerRef = useRef(null);
   const isDraggingRef = useRef(false);
+  const draftTimerRef = useRef(null);
 
   const {
     submitting,
@@ -71,6 +72,11 @@ function CodingWorkspaceContent({ id }) {
         setProblem(data);
         setError(null);
         setUsingMockData(false);
+        try {
+          window.localStorage.setItem('codejudge_last_problem_id', String(data.id));
+        } catch {
+          // Ignore storage failures
+        }
       })
       .catch((err) => {
         if (err?.name === 'AbortError' || controller.signal.aborted) return;
@@ -123,6 +129,14 @@ function CodingWorkspaceContent({ id }) {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (draftTimerRef.current !== null) {
+        window.clearTimeout(draftTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleRetry = () => {
     setLoading(true);
     setError(null);
@@ -132,11 +146,16 @@ function CodingWorkspaceContent({ id }) {
 
   const handleCodeChange = (nextValue) => {
     setCode(nextValue);
-    try {
-      window.localStorage.setItem(getDraftStorageKey(id, language), nextValue);
-    } catch {
-      // Ignore storage failures
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
     }
+    draftTimerRef.current = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(getDraftStorageKey(id, language), nextValue);
+      } catch {
+        // Ignore storage failures
+      }
+    }, 300);
   };
 
   const handleLanguageChange = (nextLang) => {

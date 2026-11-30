@@ -35,7 +35,7 @@ export default function App() {
           <Route element={<AppLayout />}>
             <Route index element={<Navigate to="/problems" replace />} />
             <Route path="/problems" element={<Problems />} />
-            <Route path="/workspace" element={<Navigate to="/workspace/1" replace />} />
+            <Route path="/workspace" element={<Navigate to="/problems" replace />} />
             <Route path="/workspace/:id" element={<CodingWorkspace />} />
             <Route path="/submissions" element={<Submissions />} />
             <Route path="/instructor" element={<InstructorDashboard />} />
