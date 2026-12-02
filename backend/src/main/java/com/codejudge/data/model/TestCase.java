@@ -20,11 +20,9 @@ public class TestCase {
     @JoinColumn(name = "problem_id", nullable = false)
     private Problem problem;
 
-    @Lob
     @Column(columnDefinition = "TEXT", nullable = false)
     private String input;
 
-    @Lob
     @Column(columnDefinition = "TEXT", nullable = false)
     private String expectedOutput;
 

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { authApi, configureApiAuth } from '../services/api';
 
 const AuthContext = createContext(null);
@@ -11,14 +11,17 @@ export const ROLES = {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [accessToken, setAccessToken] = useState(null);
+  const accessTokenRef = useRef(null);
   const [loading, setLoading] = useState(true);
 
   const clearSession = useCallback(() => {
+    accessTokenRef.current = null;
     setUser(null);
     setAccessToken(null);
   }, []);
 
   const applySession = useCallback((authResponse) => {
+    accessTokenRef.current = authResponse.accessToken;
     setAccessToken(authResponse.accessToken);
     setUser(authResponse.user);
     return authResponse;
@@ -31,7 +34,7 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     configureApiAuth({
-      getAccessToken: () => accessToken,
+      getAccessToken: () => accessTokenRef.current,
       onRefreshToken: async () => {
         const res = await authApi.refresh();
         applySession(res);
@@ -39,7 +42,7 @@ export function AuthProvider({ children }) {
       },
       onAuthFailure: clearSession,
     });
-  }, [accessToken, applySession, clearSession]);
+  }, [applySession, clearSession]);
 
   useEffect(() => {
     let active = true;

@@ -16,6 +16,8 @@ import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
 import com.codejudge.data.repository.SubmissionRepository;
 import com.codejudge.judge.JudgeMetrics;
+import com.codejudge.plagiarism.PlagiarismReviewRepository;
+import com.codejudge.plagiarism.PlagiarismService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,15 +38,27 @@ public class ProblemService {
 
     private final ProblemRepository problemRepository;
     private final SubmissionRepository submissionRepository;
+    private final PlagiarismReviewRepository plagiarismReviewRepository;
+    private final PlagiarismService plagiarismService;
 
     public ProblemService(ProblemRepository problemRepository) {
-        this(problemRepository, null);
+        this(problemRepository, null, null, null);
+    }
+
+    public ProblemService(ProblemRepository problemRepository, SubmissionRepository submissionRepository) {
+        this(problemRepository, submissionRepository, null, null);
     }
 
     @Autowired
-    public ProblemService(ProblemRepository problemRepository, SubmissionRepository submissionRepository) {
+    public ProblemService(
+            ProblemRepository problemRepository,
+            SubmissionRepository submissionRepository,
+            PlagiarismReviewRepository plagiarismReviewRepository,
+            PlagiarismService plagiarismService) {
         this.problemRepository = problemRepository;
         this.submissionRepository = submissionRepository;
+        this.plagiarismReviewRepository = plagiarismReviewRepository;
+        this.plagiarismService = plagiarismService;
     }
 
     @Transactional(readOnly = true)
@@ -187,6 +201,9 @@ public class ProblemService {
         }
 
         Problem updated = problemRepository.save(problem);
+        if (plagiarismService != null) {
+            plagiarismService.evictProblemCache(id);
+        }
         return toDetailResponse(updated, loadProblemStatsMap(), Set.of(), Set.of());
     }
 
@@ -231,8 +248,14 @@ public class ProblemService {
         if (!problemRepository.existsById(id)) {
             throw new ResourceNotFoundException("Problem not found with id: " + id);
         }
+        if (plagiarismReviewRepository != null) {
+            plagiarismReviewRepository.deleteByProblemId(id);
+        }
         if (submissionRepository != null) {
             submissionRepository.deleteByProblemId(id);
+        }
+        if (plagiarismService != null) {
+            plagiarismService.evictProblemCache(id);
         }
         problemRepository.deleteById(id);
     }

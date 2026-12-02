@@ -8,11 +8,16 @@ import com.codejudge.data.exception.BadRequestException;
 import com.codejudge.data.exception.ResourceNotFoundException;
 import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 
 @Service
@@ -22,6 +27,10 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final Environment environment;
+
+    @Value("${app.auth.instructor-invite-code:}")
+    private String instructorInviteCode;
 
     @Transactional
     public AuthResult register(RegisterRequest request) {
@@ -34,7 +43,7 @@ public class AuthService {
             throw new BadRequestException("This username is already taken");
         }
 
-        String role = "INSTRUCTOR".equalsIgnoreCase(request.role()) ? "INSTRUCTOR" : "STUDENT";
+        String role = resolveRegistrationRole(request);
         User user = User.builder()
                 .username(username)
                 .email(email)
@@ -82,6 +91,27 @@ public class AuthService {
         User user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         return toProfile(user);
+    }
+
+    private String resolveRegistrationRole(RegisterRequest request) {
+        if (!"INSTRUCTOR".equalsIgnoreCase(request.role())) {
+            return "STUDENT";
+        }
+        boolean isProd = environment != null && environment.acceptsProfiles(Profiles.of("prod"));
+        boolean hasConfiguredCode = instructorInviteCode != null && !instructorInviteCode.isBlank();
+        if (hasConfiguredCode) {
+            String provided = request.inviteCode() == null ? "" : request.inviteCode().trim();
+            if (!MessageDigest.isEqual(
+                    provided.getBytes(StandardCharsets.UTF_8),
+                    instructorInviteCode.trim().getBytes(StandardCharsets.UTF_8))) {
+                throw new BadRequestException("Invalid or missing instructor invite code");
+            }
+            return "INSTRUCTOR";
+        }
+        if (isProd) {
+            throw new BadRequestException("Instructor self-registration is disabled without an invite code");
+        }
+        return "INSTRUCTOR";
     }
 
     private AuthResult issueTokens(User user) {

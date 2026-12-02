@@ -80,14 +80,13 @@ public class JudgeExecutionManager {
             throw new RejectedExecutionException(
                     "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
         }
-        if (metrics.snapshot().queuedJobs() >= properties.getMaxQueuedJobs()) {
+        if (!metrics.tryIncrementQueued(properties.getMaxQueuedJobs())) {
             queueCapacitySemaphore.release();
             throw new RejectedExecutionException(
                     "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
         }
 
         int testCount = testCases == null ? 0 : testCases.size();
-        metrics.incrementQueued();
 
         try {
             return CompletableFuture.supplyAsync(() -> {

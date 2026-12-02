@@ -69,6 +69,23 @@ public final class WinnowingDetector {
         return fingerprint(rawTokens, k, w);
     }
 
+    public static Set<Long> allKGramHashes(List<PositionedToken> tokens) {
+        if (tokens == null || tokens.isEmpty()) {
+            return Set.of();
+        }
+        List<String> rawTokens = tokens.stream().map(PositionedToken::token).toList();
+        int k = Math.min(DEFAULT_K_GRAM, rawTokens.size());
+        if (rawTokens.size() < k) {
+            return Set.of(hashTokens(rawTokens, 0, rawTokens.size()));
+        }
+        int numGrams = rawTokens.size() - k + 1;
+        Set<Long> hashes = new HashSet<>(numGrams);
+        for (int i = 0; i < numGrams; i++) {
+            hashes.add(hashTokens(rawTokens, i, i + k));
+        }
+        return hashes;
+    }
+
     public static ComparisonMatch compare(
             List<PositionedToken> a,
             List<PositionedToken> b,
@@ -136,7 +153,7 @@ public final class WinnowingDetector {
         if (numGrams <= windowSize) {
             int minIdx = 0;
             for (int i = 1; i < numGrams; i++) {
-                if (hashes[i] < hashes[minIdx]) {
+                if (hashes[i] <= hashes[minIdx]) {
                     minIdx = i;
                 }
             }

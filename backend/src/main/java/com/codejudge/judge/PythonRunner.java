@@ -13,10 +13,13 @@ public final class PythonRunner implements LanguageRunner {
     private final String pythonExecutable;
 
     public PythonRunner() {
-        boolean isWindows = System.getProperty("os.name", "")
+        this(!System.getProperty("os.name", "")
                 .toLowerCase(Locale.ROOT)
-                .contains("win");
-        this.pythonExecutable = isWindows ? "python" : "python3";
+                .contains("win"));
+    }
+
+    public PythonRunner(boolean linuxTarget) {
+        this.pythonExecutable = linuxTarget ? "python3" : "python";
     }
 
     @Override

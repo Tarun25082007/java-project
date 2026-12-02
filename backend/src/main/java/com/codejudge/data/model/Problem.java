@@ -22,7 +22,6 @@ public class Problem {
     @Column(nullable = false)
     private String title;
 
-    @Lob
     @Column(columnDefinition = "TEXT", nullable = false)
     private String description;
 
@@ -38,11 +37,9 @@ public class Problem {
     @Column(length = 512)
     private String tags; // Comma-separated tags, e.g. "arrays,hash-table"
 
-    @Lob
     @Column(columnDefinition = "TEXT")
     private String constraints;
 
-    @Lob
     @Column(columnDefinition = "TEXT")
     private String starterCodeJson;
 

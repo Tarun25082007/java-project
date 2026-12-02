@@ -6,8 +6,8 @@ Base URL: `http://localhost:8080` (or proxied `/api/*` via Nginx in production)
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public | Register a `STUDENT` or `INSTRUCTOR`, sets `HttpOnly` `codejudge_refresh` cookie, returns `AuthResponse`. |
-| `POST` | `/api/auth/login` | Public | Authenticate email + password, sets `codejudge_refresh` cookie, returns `AuthResponse`. |
+| `POST` | `/api/auth/register` | Public | Register a `STUDENT` (or `INSTRUCTOR` with `inviteCode` when `app.auth.instructor-invite-code` is configured / in `prod`), sets `HttpOnly` `codejudge_refresh` cookie, returns `AuthResponse`. Rate-limited. |
+| `POST` | `/api/auth/login` | Public | Authenticate email + password, sets `codejudge_refresh` cookie, returns `AuthResponse`. Rate-limited. |
 | `POST` | `/api/auth/refresh` | Cookie | Rotates refresh cookie and returns a fresh `accessToken` + `user`. |
 | `POST` | `/api/auth/logout` | Public | Clears `codejudge_refresh` cookie (`204 No Content`). |
 | `GET` | `/api/auth/me` | Bearer | Returns `UserProfileResponse` for current user. |
@@ -33,7 +33,7 @@ Rate-limited per authenticated user/IP on `POST /api/submissions` and `POST /api
 | `POST` | `/api/submissions` | Bearer | Queues async judge evaluation (`JAVA`, `C`, `PYTHON`), binds owner from JWT (`201 Created`). |
 | `POST` | `/api/submissions/run` | Bearer | Runs code against sample cases or `customInput` without DB persistence or holding JDBC connections. |
 | `GET` | `/api/submissions/{id}` | Bearer | Returns `SubmissionResultResponse` (hidden test cases masked as `[hidden]`; `sourceCode` restricted to owner or `INSTRUCTOR`). |
-| `GET` | `/api/submissions/{id}/stream` | Bearer / `?token=` | `text/event-stream` pushing `VERDICT_UPDATE` events via `SubmissionEventBus`. |
+| `GET` | `/api/submissions/{id}/stream` | Bearer / `?token=` | `text/event-stream` pushing `VERDICT_UPDATE` events via `SubmissionEventBus` (owner or `INSTRUCTOR` only; `sourceCode` redacted for non-owners). |
 | `GET` | `/api/submissions?problemId=&verdict=&language=&mine=&page=0&size=20` | Bearer | Returns `PageResponse<SubmissionSummaryResponse>`. |
 | `GET` | `/api/leaderboard` | Public | Returns `List<LeaderboardEntryResponse>` ranked by unique solved problems and avg runtime. |
 
@@ -43,7 +43,7 @@ Rate-limited per authenticated user/IP on `POST /api/submissions` and `POST /api
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/problems/{id}/plagiarism?crossLanguage=false` | `INSTRUCTOR` | Returns `List<PlagiarismPairResponse>` with boilerplate exclusion, language grouping, and review status. |
 | `GET` | `/api/problems/{id}/plagiarism/compare?submissionAId=&submissionBId=` | `INSTRUCTOR` | Returns `PlagiarismCompareResponse` with `codeA`, `codeB`, `matchedLinesA`, `matchedLinesB`, and review metadata. |
-| `PUT` | `/api/problems/{id}/plagiarism/review` | `INSTRUCTOR` | Persists `PlagiarismReview` (`PENDING`, `CONFIRMED`, `DISMISSED`, `notes`). |
+| `PUT` | `/api/problems/{id}/plagiarism/review` | `INSTRUCTOR` | Persists review (`PENDING`, `CONFIRMED`, `DISMISSED`, `notes`) and returns `PlagiarismReviewResponse` (`id`, `problemId`, `submissionAId`, `submissionBId`, `status`, `notes`, `reviewedBy`, `updatedAt`). |
 
 ## 5. Judge Telemetry (`/api/judge`)
 

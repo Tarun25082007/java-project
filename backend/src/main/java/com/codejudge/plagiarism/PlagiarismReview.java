@@ -34,7 +34,6 @@ public class PlagiarismReview {
     @Builder.Default
     private String status = "PENDING"; // PENDING, CONFIRMED, DISMISSED
 
-    @Lob
     @Column(columnDefinition = "TEXT")
     private String notes;
 

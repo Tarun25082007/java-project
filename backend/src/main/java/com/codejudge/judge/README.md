@@ -98,8 +98,3 @@ sequenceDiagram
 - `tleCount` — `TIME_LIMIT_EXCEEDED` verdicts
 - `securityBlockedCount` — submissions blocked by `CodeSecurityScanner`
 - `averageExecutionTimeMs` — mean execution time across processed submissions
-
-## Handoff Note (`API_CONTRACT.md`)
-
-- `judge/` supports **`PYTHON`** alongside **`JAVA`** and **`C`**.
-- `API_CONTRACT.md` currently lists only `JAVA` and `C`; coordinate with the team before updating the shared contract.

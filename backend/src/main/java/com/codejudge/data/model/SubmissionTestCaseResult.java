@@ -29,11 +29,9 @@ public class SubmissionTestCaseResult {
 
     private Long executionTimeMs;
 
-    @Lob
     @Column(columnDefinition = "TEXT")
     private String actualOutput;
 
-    @Lob
     @Column(columnDefinition = "TEXT")
     private String expectedOutput;
 

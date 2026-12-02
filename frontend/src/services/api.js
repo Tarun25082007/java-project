@@ -1,5 +1,5 @@
 const API_BASE_URL = (
-  import.meta.env?.VITE_API_BASE_URL || 'http://localhost:8080'
+  import.meta.env?.VITE_API_BASE_URL ?? 'http://localhost:8080'
 ).replace(/\/+$/, '');
 
 export const IS_DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true';
@@ -12,6 +12,7 @@ const ALLOWED_VERDICTS = new Set([
   'COMPILATION_ERROR',
   'TIME_LIMIT_EXCEEDED',
   'RUNTIME_ERROR',
+  'SYSTEM_ERROR',
 ]);
 
 let authHooks = {

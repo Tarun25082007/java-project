@@ -23,6 +23,18 @@ public class JudgeMetrics {
         queuedJobs.incrementAndGet();
     }
 
+    public boolean tryIncrementQueued(int maxQueued) {
+        while (true) {
+            int current = queuedJobs.get();
+            if (current >= maxQueued) {
+                return false;
+            }
+            if (queuedJobs.compareAndSet(current, current + 1)) {
+                return true;
+            }
+        }
+    }
+
     public void decrementQueued() {
         queuedJobs.decrementAndGet();
     }

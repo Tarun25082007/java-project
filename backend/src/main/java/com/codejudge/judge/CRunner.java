@@ -13,10 +13,13 @@ public final class CRunner implements LanguageRunner {
     private final String binaryName;
 
     public CRunner() {
-        boolean isWindows = System.getProperty("os.name", "")
+        this(!System.getProperty("os.name", "")
                 .toLowerCase(Locale.ROOT)
-                .contains("win");
-        this.binaryName = isWindows ? "main.exe" : "main";
+                .contains("win"));
+    }
+
+    public CRunner(boolean linuxTarget) {
+        this.binaryName = linuxTarget ? "main" : "main.exe";
     }
 
     @Override

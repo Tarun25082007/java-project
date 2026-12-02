@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Collectors;
 
@@ -156,7 +157,7 @@ public class SubmissionService {
             JudgeResult result,
             Throwable ex) {
         try {
-            SubmissionResultResponse published;
+            PublishedOutcome published;
             if (transactionTemplate != null) {
                 published = transactionTemplate.execute(
                         status -> persistJudgeOutcome(submissionId, problemTestCases, result, ex));
@@ -164,14 +165,17 @@ public class SubmissionService {
                 published = persistJudgeOutcome(submissionId, problemTestCases, result, ex);
             }
             if (eventBus != null && published != null) {
-                eventBus.publish(published);
+                eventBus.publish(published.response(), published.ownerUserId());
             }
         } catch (Exception e) {
             log.error("Unexpected error saving judge results for submission {}", submissionId, e);
         }
     }
 
-    private SubmissionResultResponse persistJudgeOutcome(
+    private record PublishedOutcome(SubmissionResultResponse response, Long ownerUserId) {
+    }
+
+    private PublishedOutcome persistJudgeOutcome(
             Long submissionId,
             List<TestCase> problemTestCases,
             JudgeResult result,
@@ -182,14 +186,19 @@ public class SubmissionService {
             return null;
         }
 
+        Long ownerUserId = submission.getUser() != null ? submission.getUser().getId() : null;
+
         if (ex != null) {
             log.error("Judge execution threw exception for submission {}", submissionId, ex);
-            submission.setVerdict("RUNTIME_ERROR");
-            submission.setCompileOutput("Execution failed: " + ex.getMessage());
+            boolean queueRejected = ex instanceof RejectedExecutionException;
+            submission.setVerdict(queueRejected ? "SYSTEM_ERROR" : "RUNTIME_ERROR");
+            submission.setCompileOutput(queueRejected
+                    ? "Judge queue is currently full. Please retry shortly."
+                    : "Execution failed: " + ex.getMessage());
             submission.setPassedCount(0);
             submission.setTotalCount(problemTestCases != null ? problemTestCases.size() : 0);
             Submission saved = submissionRepository.save(submission);
-            return toResultResponse(saved != null ? saved : submission, null);
+            return new PublishedOutcome(toResultResponse(saved != null ? saved : submission, null), ownerUserId);
         }
 
         submission.setVerdict(result.verdict());
@@ -226,7 +235,14 @@ public class SubmissionService {
 
         Submission saved = submissionRepository.save(submission);
         log.info("Saved final judge outcome for submission {}: verdict={}", submissionId, result.verdict());
-        return toResultResponse(saved != null ? saved : submission, null);
+        return new PublishedOutcome(toResultResponse(saved != null ? saved : submission, null), ownerUserId);
+    }
+
+    @Transactional(readOnly = true)
+    public Long getSubmissionOwnerId(Long id) {
+        return submissionRepository.findByIdWithResults(id)
+                .map(s -> s.getUser() != null ? s.getUser().getId() : null)
+                .orElse(null);
     }
 
     @Transactional(readOnly = true)
@@ -242,7 +258,7 @@ public class SubmissionService {
             throw new ResourceNotFoundException("Problem not found with id: " + problemId);
         }
         User currentUser = resolveAuthenticatedUser();
-        return submissionRepository.findByProblemIdOrderByCreatedAtDesc(problemId).stream()
+        return submissionRepository.findByProblemIdWithDetailsOrderByCreatedAtDesc(problemId).stream()
                 .map(s -> toResultResponse(s, currentUser))
                 .toList();
     }
@@ -338,8 +354,10 @@ public class SubmissionService {
         List<TestCaseResultResponse> caseResponses = submission.getTestCaseResults() == null ? List.of() :
                 submission.getTestCaseResults().stream()
                         .map(res -> {
-                            boolean isSample = res.isSample() || (res.getTestCaseId() != null
-                                    && sampleByTestCaseId.getOrDefault(res.getTestCaseId(), false));
+                            boolean isSample = (res.getTestCaseId() != null
+                                    && sampleByTestCaseId.containsKey(res.getTestCaseId()))
+                                    ? sampleByTestCaseId.get(res.getTestCaseId())
+                                    : res.isSample();
                             return new TestCaseResultResponse(
                                     res.getTestCaseId(),
                                     res.getPassed(),
@@ -400,14 +418,25 @@ public class SubmissionService {
                 ? transactionTemplate.execute(status -> loadRunInputs(request))
                 : loadRunInputs(request);
 
-        JudgeResult result = judgeExecutionManager
-                .submitJob(
-                        normalizedLanguage,
-                        request.sourceCode(),
-                        inputs.judgeInputs(),
-                        inputs.timeLimitMs(),
-                        inputs.memoryLimitMb())
-                .join();
+        JudgeResult result;
+        try {
+            result = judgeExecutionManager
+                    .submitJob(
+                            normalizedLanguage,
+                            request.sourceCode(),
+                            inputs.judgeInputs(),
+                            inputs.timeLimitMs(),
+                            inputs.memoryLimitMb())
+                    .join();
+        } catch (RejectedExecutionException ex) {
+            throw new BadRequestException("Judge queue is currently full. Please retry shortly.");
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            if (cause instanceof RuntimeException runtimeEx) {
+                throw runtimeEx;
+            }
+            throw new IllegalStateException("Judge execution failed: " + cause.getMessage(), cause);
+        }
 
         List<Long> trackedCaseIds = inputs.sampleTestCaseIds();
         List<TestCaseResultResponse> caseResponses = result.testCaseResults() == null ? List.of() :

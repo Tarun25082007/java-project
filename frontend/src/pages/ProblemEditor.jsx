@@ -7,7 +7,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { toast } from 'sonner';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
-import { LoadingSkeleton } from '../components/StatusState';
+import { ErrorState, LoadingSkeleton } from '../components/StatusState';
 import {
   createProblem,
   deleteProblem,
@@ -22,6 +22,7 @@ export default function ProblemEditor() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(isEdit);
+  const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [activeStarterLang, setActiveStarterLang] = useState('JAVA');
@@ -60,7 +61,9 @@ export default function ProblemEditor() {
               : [{ id: null, input: '', expectedOutput: '', sample: true }],
         });
       } catch (err) {
-        toast.error(err?.message || 'Failed to load problem details');
+        const message = err?.message || 'Failed to load problem details';
+        if (active) setLoadError(message);
+        toast.error(message);
       } finally {
         if (active) setLoading(false);
       }
@@ -144,6 +147,14 @@ export default function ProblemEditor() {
 
   if (loading) {
     return <LoadingSkeleton lines={8} />;
+  }
+
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-3xl py-8">
+        <ErrorState title="Unable to load problem" message={loadError} />
+      </div>
+    );
   }
 
   return (

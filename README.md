@@ -65,10 +65,14 @@ npm run dev
 | `DB_URL` | PostgreSQL JDBC URL (required in `prod`) | — |
 | `DB_USER` | PostgreSQL username | — |
 | `DB_PASS` | PostgreSQL password | — |
-| `JWT_SECRET` | Secret key for HMAC-SHA256 JWT signing | Dev fallback only |
+| `JWT_SECRET` | Secret key for HMAC-SHA256 JWT signing (required & >= 32 bytes in `prod`) | Dev fallback only |
+| `INSTRUCTOR_INVITE_CODE` | Invite code required to register as `INSTRUCTOR` (required in `prod`) | `""` |
+| `APP_COOKIE_SECURE` | Set `Secure` attribute on `codejudge_refresh` cookie | `false` (`true` in `prod`) |
 | `APP_CORS_ALLOWED_ORIGINS` | Comma-separated allowed frontend origins | `http://localhost:5173` |
 | `JUDGE_SANDBOX_MODE` | `process` (local) or `docker` (isolated containers) | `process` |
 | `JUDGE_RATE_LIMIT_PER_MINUTE` | Max submit/run requests per user/IP per minute | `20` |
+| `JUDGE_MAX_RUN_TIMEOUT_SECONDS` | Hard upper ceiling (seconds) for per-problem `timeLimitMs` | `15` |
+| `JUDGE_MAX_MEMORY_MB` | Hard upper ceiling (MB) for per-problem `memoryLimitMb` | `512` |
 
 ## Production Deployment (Docker Compose)
 

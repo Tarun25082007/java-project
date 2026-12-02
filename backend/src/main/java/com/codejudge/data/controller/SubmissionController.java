@@ -1,5 +1,6 @@
 package com.codejudge.data.controller;
 
+import com.codejudge.auth.User;
 import com.codejudge.common.dto.PageResponse;
 import com.codejudge.common.dto.RunCodeRequest;
 import com.codejudge.common.dto.RunCodeResponse;
@@ -9,14 +10,18 @@ import com.codejudge.common.dto.SubmissionResultResponse;
 import com.codejudge.common.dto.SubmissionSummaryResponse;
 import com.codejudge.data.service.SubmissionEventBus;
 import com.codejudge.data.service.SubmissionService;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/api/submissions")
@@ -39,7 +44,7 @@ public class SubmissionController {
      * 3. Submit Code (POST /api/submissions)
      */
     @PostMapping
-    public ResponseEntity<SubmissionCreatedResponse> submitCode(@RequestBody SubmissionRequest request) {
+    public ResponseEntity<SubmissionCreatedResponse> submitCode(@Valid @RequestBody SubmissionRequest request) {
         SubmissionCreatedResponse response = submissionService.createSubmission(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -48,7 +53,7 @@ public class SubmissionController {
      * 3b. Run Code against sample test cases or custom input (POST /api/submissions/run)
      */
     @PostMapping("/run")
-    public ResponseEntity<RunCodeResponse> runCode(@RequestBody RunCodeRequest request) {
+    public ResponseEntity<RunCodeResponse> runCode(@Valid @RequestBody RunCodeRequest request) {
         return ResponseEntity.ok(submissionService.runCode(request));
     }
 
@@ -64,9 +69,19 @@ public class SubmissionController {
      * 4b. Stream Submission Verdict Updates (GET /api/submissions/{id}/stream)
      */
     @GetMapping(value = "/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamSubmissionResult(@PathVariable Long id) {
+    public SseEmitter streamSubmissionResult(
+            @PathVariable Long id,
+            @AuthenticationPrincipal User currentUser) {
         SubmissionResultResponse current = submissionService.getSubmissionResult(id);
-        SseEmitter emitter = eventBus != null ? eventBus.subscribe(id) : new SseEmitter(120_000L);
+        Long ownerUserId = submissionService.getSubmissionOwnerId(id);
+        boolean isInstructor = currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
+        Long viewerUserId = currentUser != null ? currentUser.getId() : null;
+        if (currentUser != null && !isInstructor && ownerUserId != null && !Objects.equals(ownerUserId, viewerUserId)) {
+            throw new AccessDeniedException("You are not authorized to stream this submission");
+        }
+        SseEmitter emitter = eventBus != null
+                ? eventBus.subscribe(id, viewerUserId, isInstructor)
+                : new SseEmitter(120_000L);
         try {
             emitter.send(SseEmitter.event().name("VERDICT_UPDATE").data(current));
             if (!"PENDING".equals(current.verdict())) {

@@ -2,6 +2,7 @@ package com.codejudge.plagiarism;
 
 import com.codejudge.common.dto.PlagiarismCompareResponse;
 import com.codejudge.common.dto.PlagiarismPairResponse;
+import com.codejudge.common.dto.PlagiarismReviewResponse;
 import com.codejudge.data.exception.BadRequestException;
 import com.codejudge.data.exception.ResourceNotFoundException;
 import com.codejudge.data.model.Problem;
@@ -23,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class PlagiarismService {
 
+    private static final int MAX_CACHE_ENTRIES = 256;
     private static final Set<String> VALID_REVIEW_STATUSES = Set.of("PENDING", "CONFIRMED", "DISMISSED");
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -58,9 +60,10 @@ public class PlagiarismService {
                 .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + problemId));
 
         long maxSubId = submissionRepository.findMaxIdByProblemId(problemId).orElse(0L);
+        int starterHash = Objects.hashCode(problem.getStarterCodeJson());
         String cacheKey = problemId + ":" + crossLanguage;
         CachedReport cached = reportCache.get(cacheKey);
-        if (cached != null && cached.maxSubmissionId() == maxSubId) {
+        if (cached != null && cached.maxSubmissionId() == maxSubId && cached.starterCodeHash() == starterHash) {
             return applyReviews(problemId, cached.pairs());
         }
 
@@ -72,8 +75,7 @@ public class PlagiarismService {
                 continue;
             }
             String lang = sub.getLanguage() == null ? "UNKNOWN" : sub.getLanguage().trim().toUpperCase(Locale.ROOT);
-            String studentKey = sub.getStudentName().trim().toLowerCase(Locale.ROOT)
-                    + (crossLanguage ? "" : "|" + lang);
+            String studentKey = resolveStudentIdentityKey(sub) + (crossLanguage ? "" : "|" + lang);
             latestByStudentAndLang.putIfAbsent(studentKey, sub);
         }
 
@@ -87,7 +89,7 @@ public class PlagiarismService {
             for (int j = i + 1; j < candidates.size(); j++) {
                 Submission a = candidates.get(i);
                 Submission b = candidates.get(j);
-                if (a.getStudentName().trim().equalsIgnoreCase(b.getStudentName().trim())) {
+                if (resolveStudentIdentityKey(a).equals(resolveStudentIdentityKey(b))) {
                     continue;
                 }
                 String langA = normalizeLang(a.getLanguage());
@@ -128,7 +130,10 @@ public class PlagiarismService {
         }
 
         rawPairs.sort(Comparator.comparingDouble(PlagiarismPairResponse::similarityPercent).reversed());
-        reportCache.put(cacheKey, new CachedReport(maxSubId, rawPairs));
+        if (reportCache.size() >= MAX_CACHE_ENTRIES) {
+            reportCache.clear();
+        }
+        reportCache.put(cacheKey, new CachedReport(maxSubId, starterHash, rawPairs));
         return applyReviews(problemId, rawPairs);
     }
 
@@ -178,10 +183,21 @@ public class PlagiarismService {
     }
 
     @Transactional
-    public PlagiarismReview updateReview(Long problemId, PlagiarismReviewRequest request, String reviewer) {
+    public PlagiarismReviewResponse updateReview(Long problemId, PlagiarismReviewRequest request, String reviewer) {
         if (!problemRepository.existsById(problemId)) {
             throw new ResourceNotFoundException("Problem not found with id: " + problemId);
         }
+        if (Objects.equals(request.submissionAId(), request.submissionBId())) {
+            throw new BadRequestException("Cannot review a submission against itself");
+        }
+        Submission subA = submissionRepository.findById(request.submissionAId())
+                .orElseThrow(() -> new ResourceNotFoundException("Submission not found with id: " + request.submissionAId()));
+        Submission subB = submissionRepository.findById(request.submissionBId())
+                .orElseThrow(() -> new ResourceNotFoundException("Submission not found with id: " + request.submissionBId()));
+        if (!subA.getProblem().getId().equals(problemId) || !subB.getProblem().getId().equals(problemId)) {
+            throw new BadRequestException("Both submissions must belong to problem " + problemId);
+        }
+
         String status = request.status().trim().toUpperCase(Locale.ROOT);
         if (!VALID_REVIEW_STATUSES.contains(status)) {
             throw new BadRequestException("Review status must be PENDING, CONFIRMED, or DISMISSED");
@@ -201,7 +217,24 @@ public class PlagiarismService {
         review.setNotes(request.notes());
         review.setReviewedBy(reviewer);
         review.setUpdatedAt(LocalDateTime.now());
-        return reviewRepository.save(review);
+        PlagiarismReview saved = reviewRepository.save(review);
+        return new PlagiarismReviewResponse(
+                saved.getId(),
+                saved.getProblemId(),
+                saved.getSubmissionAId(),
+                saved.getSubmissionBId(),
+                saved.getStatus(),
+                saved.getNotes(),
+                saved.getReviewedBy(),
+                saved.getUpdatedAt()
+        );
+    }
+
+    public void evictProblemCache(Long problemId) {
+        if (problemId != null) {
+            reportCache.remove(problemId + ":true");
+            reportCache.remove(problemId + ":false");
+        }
     }
 
     private List<PlagiarismPairResponse> applyReviews(Long problemId, List<PlagiarismPairResponse> pairs) {
@@ -248,7 +281,7 @@ public class PlagiarismService {
             for (Map.Entry<String, String> entry : starterMap.entrySet()) {
                 String lang = normalizeLang(entry.getKey());
                 List<PositionedToken> tokens = CodeNormalizer.tokenizeWithLines(lang, entry.getValue());
-                result.put(lang, WinnowingDetector.fingerprintPositioned(tokens));
+                result.put(lang, WinnowingDetector.allKGramHashes(tokens));
             }
             return result;
         } catch (Exception e) {
@@ -256,10 +289,17 @@ public class PlagiarismService {
         }
     }
 
+    private String resolveStudentIdentityKey(Submission sub) {
+        if (sub.getUser() != null && sub.getUser().getId() != null) {
+            return "uid:" + sub.getUser().getId();
+        }
+        return "name:" + (sub.getStudentName() == null ? "" : sub.getStudentName().trim().toLowerCase(Locale.ROOT));
+    }
+
     private String normalizeLang(String lang) {
         return lang == null ? "UNKNOWN" : lang.trim().toUpperCase(Locale.ROOT);
     }
 
-    private record CachedReport(long maxSubmissionId, List<PlagiarismPairResponse> pairs) {
+    private record CachedReport(long maxSubmissionId, int starterCodeHash, List<PlagiarismPairResponse> pairs) {
     }
 }

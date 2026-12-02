@@ -14,8 +14,12 @@ public final class AuthDtos {
             @NotBlank @Email String email,
             @NotBlank @Size(min = 6, max = 128) String password,
             @NotBlank @Size(min = 1, max = 128) String displayName,
-            String role
+            String role,
+            String inviteCode
     ) {
+        public RegisterRequest(String username, String email, String password, String displayName, String role) {
+            this(username, email, password, displayName, role, null);
+        }
     }
 
     public record LoginRequest(

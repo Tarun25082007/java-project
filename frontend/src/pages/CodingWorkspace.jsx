@@ -84,6 +84,8 @@ function CodingWorkspaceContent({ id }) {
   const dragStartYRef = useRef(0);
   const dragStartHeightRef = useRef(210);
   const draftTimerRef = useRef(null);
+  const languageRef = useRef(language);
+  languageRef.current = language;
 
   const {
     submitting,
@@ -119,13 +121,14 @@ function CodingWorkspaceContent({ id }) {
         setError(null);
         setUsingMockData(false);
         setCode((prev) => {
+          const currentLang = languageRef.current;
           try {
-            const saved = window.localStorage.getItem(getDraftStorageKey(id, language));
+            const saved = window.localStorage.getItem(getDraftStorageKey(id, currentLang));
             if (saved !== null) return saved;
           } catch {
             // Ignore
           }
-          return data?.starterCode?.[language] || prev;
+          return data?.starterCode?.[currentLang] || prev;
         });
         if (data?.sampleTestCases?.[0]?.input) {
           setCustomInput((prev) => prev || data.sampleTestCases[0].input);
@@ -234,6 +237,10 @@ function CodingWorkspaceContent({ id }) {
   };
 
   const handleLanguageChange = (nextLang) => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
     try {
       window.localStorage.setItem(getDraftStorageKey(id, language), code);
     } catch {
@@ -244,6 +251,10 @@ function CodingWorkspaceContent({ id }) {
   };
 
   const handleResetCode = () => {
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
     const starter = getStarterForProblem(problem, language);
     setCode(starter);
     try {

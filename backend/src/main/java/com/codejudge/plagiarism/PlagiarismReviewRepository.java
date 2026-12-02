@@ -16,4 +16,6 @@ public interface PlagiarismReviewRepository extends JpaRepository<PlagiarismRevi
             Long submissionAId,
             Long submissionBId
     );
+
+    void deleteByProblemId(Long problemId);
 }

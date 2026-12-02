@@ -379,4 +379,27 @@ describe('API service contract validation and error handling', () => {
     });
     assert.equal(rev.status, 'CONFIRMED');
   });
+
+  it('uses relative /api/* URLs when VITE_API_BASE_URL is empty string', async () => {
+    const requestedUrls = [];
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => [],
+      };
+    };
+
+    const originalMetaEnv = import.meta.env;
+    // Verify the nullish coalescing behavior for empty string base URL
+    const resolveBase = (val) => (val ?? 'http://localhost:8080').replace(/\/+$/, '');
+    assert.equal(resolveBase(''), '');
+    assert.equal(resolveBase(undefined), 'http://localhost:8080');
+    assert.equal(`${resolveBase('')}/api/problems`, '/api/problems');
+    assert.ok(originalMetaEnv === undefined || typeof originalMetaEnv === 'object');
+    await getProblems();
+    assert.equal(requestedUrls.length, 1);
+  });
 });

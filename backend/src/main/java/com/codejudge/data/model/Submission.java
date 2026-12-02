@@ -35,7 +35,6 @@ public class Submission {
     @Column(nullable = false, length = 32)
     private String language; // JAVA, C, PYTHON
 
-    @Lob
     @Column(columnDefinition = "TEXT", nullable = false)
     private String sourceCode;
 
@@ -44,7 +43,6 @@ public class Submission {
 
     private Long executionTimeMs;
 
-    @Lob
     @Column(columnDefinition = "TEXT")
     private String compileOutput;
 

@@ -12,6 +12,9 @@ public class JudgeProperties {
     @Value("${judge.run-timeout-seconds:2}")
     private int runTimeoutSeconds = 2;
 
+    @Value("${judge.max-run-timeout-seconds:15}")
+    private int maxRunTimeoutSeconds = 15;
+
     @Value("${judge.max-output-bytes:262144}")
     private int maxOutputBytes = 262_144;
 
@@ -20,6 +23,15 @@ public class JudgeProperties {
 
     @Value("${judge.java-max-memory-mb:128}")
     private int javaMaxMemoryMb = 128;
+
+    @Value("${judge.max-memory-mb:512}")
+    private int maxMemoryMb = 512;
+
+    @Value("${judge.max-submission-wall-seconds:30}")
+    private int maxSubmissionWallSeconds = 30;
+
+    @Value("${judge.fail-fast-on-tle:true}")
+    private boolean failFastOnTle = true;
 
     @Value("${judge.max-source-code-bytes:65536}")
     private int maxSourceCodeBytes = 65_536;
@@ -44,6 +56,10 @@ public class JudgeProperties {
         return runTimeoutSeconds;
     }
 
+    public int getMaxRunTimeoutSeconds() {
+        return maxRunTimeoutSeconds;
+    }
+
     public int getMaxOutputBytes() {
         return maxOutputBytes;
     }
@@ -54,6 +70,18 @@ public class JudgeProperties {
 
     public int getJavaMaxMemoryMb() {
         return javaMaxMemoryMb;
+    }
+
+    public int getMaxMemoryMb() {
+        return maxMemoryMb;
+    }
+
+    public int getMaxSubmissionWallSeconds() {
+        return maxSubmissionWallSeconds;
+    }
+
+    public boolean isFailFastOnTle() {
+        return failFastOnTle;
     }
 
     public int getMaxSourceCodeBytes() {

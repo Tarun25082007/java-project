@@ -4,7 +4,10 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
@@ -16,18 +19,36 @@ import java.util.Date;
 @Service
 public class JwtService {
 
+    public static final String DEFAULT_DEV_SECRET =
+            "dev-only-change-me-in-production-codejudge-secret-key-256bits-min";
+
     private final SecretKey signingKey;
     private final long accessTtlMs;
     private final long refreshTtlMs;
 
+    @Autowired
     public JwtService(
-            @Value("${jwt.secret:dev-only-change-me-in-production-codejudge-secret-key-256bits-min}") String secret,
+            @Value("${jwt.secret:" + DEFAULT_DEV_SECRET + "}") String secret,
             @Value("${jwt.access-ttl-ms:900000}") long accessTtlMs,
-            @Value("${jwt.refresh-ttl-ms:604800000}") long refreshTtlMs
+            @Value("${jwt.refresh-ttl-ms:604800000}") long refreshTtlMs,
+            Environment environment
     ) {
+        validateSecretForActiveProfiles(secret, environment);
         this.signingKey = Keys.hmacShaKeyFor(deriveKeyBytes(secret));
         this.accessTtlMs = accessTtlMs;
         this.refreshTtlMs = refreshTtlMs;
+    }
+
+    public static void validateSecretForActiveProfiles(String secret, Environment env) {
+        if (env != null && env.acceptsProfiles(Profiles.of("prod"))) {
+            if (secret == null
+                    || secret.isBlank()
+                    || DEFAULT_DEV_SECRET.equals(secret)
+                    || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+                throw new IllegalStateException(
+                        "jwt.secret must be explicitly configured with at least 32 bytes in prod profile");
+            }
+        }
     }
 
     private byte[] deriveKeyBytes(String secret) {

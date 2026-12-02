@@ -21,10 +21,21 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
     @Query("""
             SELECT s FROM Submission s
             JOIN FETCH s.problem p
+            LEFT JOIN FETCH s.user
             LEFT JOIN FETCH s.testCaseResults
             WHERE s.id = :id
             """)
     Optional<Submission> findByIdWithResults(@Param("id") Long id);
+
+    @Query("""
+            SELECT DISTINCT s FROM Submission s
+            JOIN FETCH s.problem p
+            LEFT JOIN FETCH s.user
+            LEFT JOIN FETCH s.testCaseResults
+            WHERE p.id = :problemId
+            ORDER BY s.createdAt DESC, s.id DESC
+            """)
+    List<Submission> findByProblemIdWithDetailsOrderByCreatedAtDesc(@Param("problemId") Long problemId);
 
     @Query(
             value = """
@@ -86,7 +97,7 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
             JOIN s.user u
             GROUP BY u.id, u.username, u.displayName
             ORDER BY COUNT(DISTINCT CASE WHEN s.verdict = 'ACCEPTED' THEN s.problem.id END) DESC,
-                     AVG(CASE WHEN s.verdict = 'ACCEPTED' THEN s.executionTimeMs END) ASC
+                     COALESCE(AVG(CASE WHEN s.verdict = 'ACCEPTED' THEN s.executionTimeMs END), 999999999.0) ASC
             """)
     List<Object[]> aggregateLeaderboard();
 

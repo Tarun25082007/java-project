@@ -3,6 +3,7 @@ package com.codejudge.auth;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -38,6 +39,9 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins:http://localhost:5173}")
     private String allowedOrigins;
 
+    @Value("${spring.h2.console.enabled:false}")
+    private boolean h2ConsoleEnabled;
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
@@ -57,18 +61,23 @@ public class SecurityConfig {
                             response.getWriter().write("{\"error\":\"Forbidden\",\"message\":\"Insufficient permissions\"}");
                         })
                 )
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
-                        .requestMatchers("/actuator/health", "/h2-console/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/problems", "/api/problems/*", "/api/leaderboard").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/problems/**").hasRole("INSTRUCTOR")
-                        .requestMatchers(HttpMethod.PUT, "/api/problems/**").hasRole("INSTRUCTOR")
-                        .requestMatchers(HttpMethod.DELETE, "/api/problems/**").hasRole("INSTRUCTOR")
-                        .requestMatchers("/api/admin/**").hasRole("INSTRUCTOR")
-                        .requestMatchers("/api/problems/*/plagiarism/**").hasRole("INSTRUCTOR")
-                        .requestMatchers("/api/judge/**").hasRole("INSTRUCTOR")
-                        .anyRequest().authenticated()
-                )
+                .authorizeHttpRequests(auth -> {
+                        auth
+                                .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
+                                .requestMatchers("/actuator/health").permitAll();
+                        if (h2ConsoleEnabled) {
+                            auth.requestMatchers("/h2-console/**").permitAll();
+                        }
+                        auth
+                                .requestMatchers(HttpMethod.GET, "/api/problems", "/api/problems/*", "/api/leaderboard").permitAll()
+                                .requestMatchers(HttpMethod.POST, "/api/problems/**").hasRole("INSTRUCTOR")
+                                .requestMatchers(HttpMethod.PUT, "/api/problems/**").hasRole("INSTRUCTOR")
+                                .requestMatchers(HttpMethod.DELETE, "/api/problems/**").hasRole("INSTRUCTOR")
+                                .requestMatchers("/api/admin/**").hasRole("INSTRUCTOR")
+                                .requestMatchers("/api/problems/*/plagiarism/**").hasRole("INSTRUCTOR")
+                                .requestMatchers("/api/judge/**").hasRole("INSTRUCTOR")
+                                .anyRequest().authenticated();
+                })
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(rateLimitFilter, JwtAuthenticationFilter.class);
 
@@ -101,5 +110,19 @@ public class SecurityConfig {
     @Bean
     public AuthenticationManager authenticationManager(AuthenticationConfiguration config) throws Exception {
         return config.getAuthenticationManager();
+    }
+
+    @Bean
+    public FilterRegistrationBean<JwtAuthenticationFilter> jwtFilterRegistration(JwtAuthenticationFilter filter) {
+        FilterRegistrationBean<JwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public FilterRegistrationBean<RateLimitFilter> rateLimitFilterRegistration(RateLimitFilter filter) {
+        FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
     }
 }

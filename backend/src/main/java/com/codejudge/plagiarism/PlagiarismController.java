@@ -3,6 +3,7 @@ package com.codejudge.plagiarism;
 import com.codejudge.auth.User;
 import com.codejudge.common.dto.PlagiarismCompareResponse;
 import com.codejudge.common.dto.PlagiarismPairResponse;
+import com.codejudge.common.dto.PlagiarismReviewResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -36,7 +37,7 @@ public class PlagiarismController {
     }
 
     @PutMapping("/{id}/plagiarism/review")
-    public ResponseEntity<PlagiarismReview> updateReview(
+    public ResponseEntity<PlagiarismReviewResponse> updateReview(
             @PathVariable Long id,
             @Valid @RequestBody PlagiarismReviewRequest request,
             @AuthenticationPrincipal User currentUser) {

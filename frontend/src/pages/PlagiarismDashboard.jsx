@@ -37,6 +37,7 @@ export default function PlagiarismDashboard() {
 
   const [threshold, setThreshold] = useState(50);
   const [reviewFilter, setReviewFilter] = useState('ALL');
+  const [crossLanguage, setCrossLanguage] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPair, setSelectedPair] = useState(null);
 
@@ -60,7 +61,7 @@ export default function PlagiarismDashboard() {
     const controller = new AbortController();
     setLoading(true);
 
-    getPlagiarismReport(selectedProblemId, { signal: controller.signal })
+    getPlagiarismReport(selectedProblemId, { crossLanguage, signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return;
         const sorted = [...data].sort(
@@ -94,7 +95,7 @@ export default function PlagiarismDashboard() {
       });
 
     return () => controller.abort();
-  }, [selectedProblemId, reloadTick]);
+  }, [selectedProblemId, crossLanguage, reloadTick]);
 
   const filteredPairs = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -112,6 +113,24 @@ export default function PlagiarismDashboard() {
       return meetsThreshold && matchesReview && matchesQuery;
     });
   }, [pairs, threshold, reviewFilter, searchQuery]);
+
+  useEffect(() => {
+    if (filteredPairs.length === 0) {
+      setSelectedPair(null);
+      return;
+    }
+    setSelectedPair((prev) => {
+      if (
+        prev &&
+        filteredPairs.some(
+          (p) => p.submissionAId === prev.submissionAId && p.submissionBId === prev.submissionBId
+        )
+      ) {
+        return prev;
+      }
+      return filteredPairs[0];
+    });
+  }, [filteredPairs]);
 
   const handleReviewUpdated = (subAId, subBId, status, notes) => {
     setPairs((prev) =>
@@ -172,6 +191,19 @@ export default function PlagiarismDashboard() {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => setCrossLanguage((prev) => !prev)}
+            aria-pressed={crossLanguage}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
+              crossLanguage
+                ? 'border-accent bg-accent/15 text-accent'
+                : 'border-border-subtle bg-card text-text-primary hover:bg-card-hover'
+            }`}
+          >
+            Cross-language
+          </button>
 
           <button
             type="button"

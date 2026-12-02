@@ -97,4 +97,53 @@ class SubmissionHiddenMaskingAfterEditTest {
         assertEquals("[hidden]", res.testCaseResults().get(1).actualOutput());
         assertEquals("[hidden]", res.testCaseResults().get(1).expectedOutput());
     }
+
+    @Test
+    void flippingSampleTrueToFalseImmediatelyMasksHistoricalOutputs() {
+        Problem problem = Problem.builder()
+                .title("Flip Sample Test")
+                .description("Test")
+                .difficulty("EASY")
+                .timeLimitMs(2000)
+                .memoryLimitMb(256)
+                .build();
+        TestCase tc = TestCase.builder().input("1").expectedOutput("secret-out").sample(true).build();
+        problem.addTestCase(tc);
+        problem = problemRepository.save(problem);
+
+        Submission sub = Submission.builder()
+                .problem(problem)
+                .studentName("Alice")
+                .language("JAVA")
+                .sourceCode("class Main {}")
+                .verdict("ACCEPTED")
+                .createdAt(LocalDateTime.now())
+                .build();
+        sub.addTestCaseResult(SubmissionTestCaseResult.builder()
+                .testCaseId(tc.getId())
+                .passed(true)
+                .verdict("ACCEPTED")
+                .actualOutput("secret-out")
+                .expectedOutput("secret-out")
+                .sample(true)
+                .build());
+        sub = submissionRepository.save(sub);
+
+        problemService.updateProblem(problem.getId(), new CreateProblemRequest(
+                "Flip Sample Test",
+                "Test",
+                "EASY",
+                2000,
+                256,
+                List.of(),
+                "",
+                null,
+                List.of(new CreateTestCaseRequest(tc.getId(), "1", "secret-out", false))
+        ));
+
+        SubmissionResultResponse res = submissionService.getSubmissionResult(sub.getId());
+        assertEquals(1, res.testCaseResults().size());
+        assertEquals("[hidden]", res.testCaseResults().getFirst().actualOutput());
+        assertEquals("[hidden]", res.testCaseResults().getFirst().expectedOutput());
+    }
 }
