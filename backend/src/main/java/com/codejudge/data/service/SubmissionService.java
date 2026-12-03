@@ -339,7 +339,10 @@ public class SubmissionService {
             throw new ResourceNotFoundException("Problem not found with id: " + problemId);
         }
         User currentUser = resolveAuthenticatedUser();
-        boolean isInstructor = currentUser == null || "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
+        if (currentUser == null) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        boolean isInstructor = "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
         Long filterUserId = isInstructor ? null : currentUser.getId();
         return submissionRepository.findByProblemIdWithDetailsOrderByCreatedAtDesc(problemId, filterUserId).stream()
                 .map(s -> toResultResponse(s, currentUser))
@@ -403,7 +406,7 @@ public class SubmissionService {
 
     @Transactional(readOnly = true)
     public List<LeaderboardEntryResponse> getLeaderboard() {
-        List<Object[]> rows = submissionRepository.aggregateLeaderboard();
+        List<Object[]> rows = submissionRepository.aggregateLeaderboard(LocalDateTime.now());
         List<LeaderboardEntryResponse> entries = new ArrayList<>(rows.size());
         int rank = 1;
         for (Object[] row : rows) {

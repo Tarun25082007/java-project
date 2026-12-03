@@ -377,6 +377,8 @@ function CodingWorkspaceContent({ id, labId }) {
     setLanguage(nextLang);
     codeRef.current = nextDraft;
     setCode(nextDraft);
+    setRunResult(null);
+    setRunError(null);
     setEditorSyncKey((k) => k + 1);
   };
 
@@ -388,6 +390,8 @@ function CodingWorkspaceContent({ id, labId }) {
     const starter = getStarterForProblem(problem, language);
     codeRef.current = starter;
     setCode(starter);
+    setRunResult(null);
+    setRunError(null);
     setEditorSyncKey((k) => k + 1);
     telemetryRef.current = {
       startedAtMs: Date.now(),

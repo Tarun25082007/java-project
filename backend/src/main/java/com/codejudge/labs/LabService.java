@@ -103,6 +103,11 @@ public class LabService {
                 .orElseThrow(() -> new ResourceNotFoundException("Lab not found with id: " + id));
 
         boolean instructor = isInstructor(currentUser);
+        LocalDateTime now = LocalDateTime.now();
+        boolean maskVerdicts = !instructor
+                && lab.isHideVerdictsUntilEnd()
+                && lab.getEndTime() != null
+                && now.isBefore(lab.getEndTime());
         boolean requiresCode = lab.getAccessCode() != null && !lab.getAccessCode().isBlank();
         boolean joined = !requiresCode || instructor
                 || (currentUser != null && enrollmentRepository.existsByLabIdAndUserId(id, currentUser.getId()));
@@ -114,7 +119,7 @@ public class LabService {
             for (Submission s : userSubmissions) {
                 Long pid = s.getProblem().getId();
                 String prev = userProblemStatus.get(pid);
-                if ("ACCEPTED".equalsIgnoreCase(s.getVerdict())) {
+                if ("ACCEPTED".equalsIgnoreCase(s.getVerdict()) && !maskVerdicts) {
                     userProblemStatus.put(pid, "SOLVED");
                 } else if (prev == null) {
                     userProblemStatus.put(pid, "ATTEMPTED");

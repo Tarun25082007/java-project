@@ -16,8 +16,8 @@ Base URL: `http://localhost:8080` (or proxied `/api/*` via Nginx in production)
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/problems?search=&difficulty=&tag=` | Public / Optional Bearer | Returns `List<ProblemSummaryResponse>` enriched with `tags`, `acceptanceRate`, `totalSubmissions`, `userStatus` (`SOLVED`/`ATTEMPTED`/`UNSOLVED`), and `problemType` (`STANDARD` \| `DEBUGGING` \| `PARTIAL`). |
-| `GET` | `/api/problems/{id}` | Public / Optional Bearer | Returns `ProblemDetailResponse` with Markdown `description`, `constraints`, `starterCode`, `problemType`, and `sampleTestCases` only. |
+| `GET` | `/api/problems?search=&difficulty=&tag=` | Public / Optional Bearer | Returns `List<ProblemSummaryResponse>` enriched with `tags`, `acceptanceRate`, `totalSubmissions`, `userStatus` (`SOLVED`/`ATTEMPTED`/`UNSOLVED`; accepted submissions in active `hideVerdictsUntilEnd` labs are excluded from `SOLVED` until `endTime`), and `problemType` (`STANDARD` \| `DEBUGGING` \| `PARTIAL`). |
+| `GET` | `/api/problems/{id}` | Public / Optional Bearer | Returns `ProblemDetailResponse` with Markdown `description`, `constraints`, `starterCode`, `problemType`, and `sampleTestCases` only (`userStatus` excludes active exam-mode lab `ACCEPTED` submissions until `endTime`). |
 | `GET` | `/api/admin/problems/{id}` | `INSTRUCTOR` | Returns `AdminProblemDetailResponse` including `problemType`, `harnessCode` (`Map<String, String>`), and all hidden + sample test cases. |
 | `POST` | `/api/problems` | `INSTRUCTOR` | Creates a problem (`timeLimitMs` 100–15000, `memoryLimitMb` 16–1024, `problemType`, `starterCode`, `harnessCode`, `testCases`) (`201 Created`). |
 | `PUT` | `/api/problems/{id}` | `INSTRUCTOR` | Diff-updates problem and test cases in-place preserving existing `TestCase` IDs and evicts plagiarism cache after commit. |
@@ -37,15 +37,15 @@ Supported verdicts: `PENDING`, `SUBMITTED` (masked during active lab exam mode),
 | `GET` | `/api/submissions/{id}` | Bearer (Owner or `INSTRUCTOR`) | Returns `SubmissionResultResponse` (hidden test cases masked as `[hidden]`; `telemetry` visible to `INSTRUCTOR` only; verdict masked as `SUBMITTED` for students during `hideVerdictsUntilEnd` labs). |
 | `GET` | `/api/submissions/{id}/stream` | Bearer / `?token=` (Owner or `INSTRUCTOR`) | `text/event-stream` pushing `VERDICT_UPDATE` events via `SubmissionEventBus` (redacts `telemetry` for non-instructors and masks exam-mode lab verdicts as `SUBMITTED` for students). |
 | `GET` | `/api/submissions?problemId=&verdict=&language=&mine=&page=0&size=20` | Bearer | Returns `PageResponse<SubmissionSummaryResponse>` (students are restricted to their own submissions; includes `integrityScore` and `integrityLevel` for `INSTRUCTOR`). |
-| `GET` | `/api/leaderboard` | Public | Returns `List<LeaderboardEntryResponse>` ranked by unique solved problems and avg runtime. |
+| `GET` | `/api/leaderboard` | Public | Returns `List<LeaderboardEntryResponse>` ranked by unique solved problems and avg runtime (excludes `ACCEPTED` submissions belonging to active `hideVerdictsUntilEnd` labs until `endTime`). |
 
 ## 4. Labs & Assessments (`/api/labs`)
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/labs` | Authenticated | Returns `List<LabSummaryResponse>` (`status`: `UPCOMING` \| `ACTIVE` \| `ENDED`, `allowedLanguages`, `hideVerdictsUntilEnd`, `requiresAccessCode`, `joined`, `problemCount`, `enrolledCount`). |
-| `GET` | `/api/labs/{id}` | Authenticated | Returns `LabDetailResponse` (`accessCode` visible only to `INSTRUCTOR`; `problems` populated only when `joined` or `INSTRUCTOR`). |
-| `POST` | `/api/labs/{id}/join` | Authenticated | Enrolls current user (validates `JoinLabRequest.accessCode` in constant time when required). Rate-limited (`15/min`). Returns `LabDetailResponse`. |
+| `GET` | `/api/labs/{id}` | Authenticated | Returns `LabDetailResponse` (`accessCode` visible only to `INSTRUCTOR`; `problems` populated only when `joined` or `INSTRUCTOR`; while `hideVerdictsUntilEnd` is active before `endTime`, student `problems[].userStatus` is masked as `ATTEMPTED` instead of `SOLVED`). |
+| `POST` | `/api/labs/{id}/join` | Authenticated | Enrolls current user (validates `JoinLabRequest.accessCode` in constant time when required). Rate-limited (`15/min`) using an isolated `join:user:<id>` bucket separate from `sub:user:<id>`. Returns `LabDetailResponse`. |
 | `POST` | `/api/labs` | `INSTRUCTOR` | Creates a timed lab (`CreateLabRequest`: `title`, `courseCode`, `description`, `accessCode`, `startTime`, `endTime`, `allowedLanguages`, `hideVerdictsUntilEnd`, `problems`) (`201 Created`). |
 | `PUT` | `/api/labs/{id}` | `INSTRUCTOR` | Updates lab configuration and assigned problems. |
 | `DELETE` | `/api/labs/{id}` | `INSTRUCTOR` | Unlinks submissions, deletes enrollments, and removes lab (`204 No Content`). |

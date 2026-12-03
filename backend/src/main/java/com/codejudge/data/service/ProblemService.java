@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -96,7 +97,7 @@ public class ProblemService {
             String tag) {
         Map<Long, long[]> statsMap = loadProblemStatsMap();
         Set<Long> solvedIds = (currentUserId != null && submissionRepository != null)
-                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId))
+                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId, LocalDateTime.now()))
                 : Set.of();
         Set<Long> attemptedIds = (currentUserId != null && submissionRepository != null)
                 ? Set.copyOf(submissionRepository.findAttemptedProblemIdsByUserId(currentUserId))
@@ -131,7 +132,7 @@ public class ProblemService {
                 .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + id));
         Map<Long, long[]> statsMap = loadProblemStatsMap();
         Set<Long> solvedIds = (currentUserId != null && submissionRepository != null)
-                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId))
+                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId, LocalDateTime.now()))
                 : Set.of();
         Set<Long> attemptedIds = (currentUserId != null && submissionRepository != null)
                 ? Set.copyOf(submissionRepository.findAttemptedProblemIdsByUserId(currentUserId))

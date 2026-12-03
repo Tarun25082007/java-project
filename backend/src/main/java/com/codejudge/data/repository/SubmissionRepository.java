@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -90,8 +91,22 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
             Pageable pageable
     );
 
-    @Query("SELECT DISTINCT s.problem.id FROM Submission s WHERE s.user.id = :userId AND s.verdict = 'ACCEPTED'")
-    List<Long> findSolvedProblemIdsByUserId(@Param("userId") Long userId);
+    @Query("""
+            SELECT DISTINCT s.problem.id FROM Submission s
+            WHERE s.user.id = :userId
+              AND s.verdict = 'ACCEPTED'
+              AND (s.labId IS NULL OR NOT EXISTS (
+                  SELECT 1 FROM Lab l
+                  WHERE l.id = s.labId
+                    AND l.hideVerdictsUntilEnd = true
+                    AND l.endTime > :now
+              ))
+            """)
+    List<Long> findSolvedProblemIdsByUserId(@Param("userId") Long userId, @Param("now") LocalDateTime now);
+
+    default List<Long> findSolvedProblemIdsByUserId(Long userId) {
+        return findSolvedProblemIdsByUserId(userId, LocalDateTime.now());
+    }
 
     @Query("SELECT DISTINCT s.problem.id FROM Submission s WHERE s.user.id = :userId")
     List<Long> findAttemptedProblemIdsByUserId(@Param("userId") Long userId);
@@ -122,11 +137,24 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
                    AVG(CASE WHEN s.verdict = 'ACCEPTED' THEN s.executionTimeMs END)
             FROM Submission s
             JOIN s.user u
+            WHERE (s.labId IS NULL OR NOT EXISTS (
+                SELECT 1 FROM Lab l
+                WHERE l.id = s.labId
+                  AND l.hideVerdictsUntilEnd = true
+                  AND l.endTime > :now
+            ))
             GROUP BY u.id, u.username, u.displayName
             ORDER BY COUNT(DISTINCT CASE WHEN s.verdict = 'ACCEPTED' THEN s.problem.id END) DESC,
                      COALESCE(AVG(CASE WHEN s.verdict = 'ACCEPTED' THEN s.executionTimeMs END), 999999999.0) ASC
             """)
-    List<Object[]> aggregateLeaderboard();
+    List<Object[]> aggregateLeaderboard(@Param("now") LocalDateTime now);
+
+    default List<Object[]> aggregateLeaderboard() {
+        return aggregateLeaderboard(LocalDateTime.now());
+    }
+
+    @Query("SELECT COUNT(s) FROM Submission s WHERE s.problem.id = :problemId")
+    long countByProblemId(@Param("problemId") Long problemId);
 
     @Query("SELECT MAX(s.id) FROM Submission s WHERE s.problem.id = :problemId")
     Optional<Long> findMaxIdByProblemId(@Param("problemId") Long problemId);

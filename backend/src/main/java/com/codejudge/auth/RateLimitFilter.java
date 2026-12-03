@@ -63,7 +63,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
         String uri = request.getRequestURI();
         boolean authOrJoinEndpoint = isAuthEndpoint(uri) || isLabJoinEndpoint(uri);
-        String key = resolveClientKey(request, isAuthEndpoint(uri));
+        String key = resolveClientKey(request, uri);
         int limit = authOrJoinEndpoint ? authMaxRequestsPerMinute : maxRequestsPerMinute;
         long now = System.currentTimeMillis();
 
@@ -145,15 +145,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return uri.startsWith("/api/labs/") && uri.endsWith("/join");
     }
 
-    private String resolveClientKey(HttpServletRequest request, boolean authEndpoint) {
-        if (authEndpoint) {
+    private String resolveClientKey(HttpServletRequest request, String uri) {
+        if (isAuthEndpoint(uri)) {
             return "auth:ip:" + request.getRemoteAddr();
         }
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String prefix = isLabJoinEndpoint(uri) ? "join:" : "sub:";
         if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof User user) {
-            return "sub:user:" + user.getId();
+            return prefix + "user:" + user.getId();
         }
-        return "sub:ip:" + request.getRemoteAddr();
+        return prefix + "ip:" + request.getRemoteAddr();
     }
 
     private static final class ClientWindow {

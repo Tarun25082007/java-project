@@ -9,11 +9,14 @@ import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
 import com.codejudge.data.repository.SubmissionRepository;
 import com.codejudge.data.service.ProblemService;
+import com.codejudge.data.service.SubmissionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,6 +24,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -46,6 +50,9 @@ class LabAndSubmissionSecurityIntegrationTest {
 
     @Autowired
     private ProblemService problemService;
+
+    @Autowired
+    private SubmissionService submissionService;
 
     @Autowired
     private JwtService jwtService;
@@ -275,6 +282,82 @@ class LabAndSubmissionSecurityIntegrationTest {
                         .content(updateBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.problems[0].points").value(150));
+    }
+
+    @Test
+    void examModeLabMasksSolvedStatusInLabDetailAndProblemListUntilLabEnds() throws Exception {
+        User student = createUser("exam_mask_student", "exam_mask_student@example.com", "STUDENT");
+        User instructor = createUser("exam_mask_inst", "exam_mask_inst@example.com", "INSTRUCTOR");
+        Problem problem = createSampleProblem("Exam Mask Problem");
+
+        String studentToken = jwtService.generateAccessToken(student);
+        String instructorToken = jwtService.generateAccessToken(instructor);
+
+        Lab lab = Lab.builder()
+                .title("Active Exam Mask Lab")
+                .startTime(LocalDateTime.now().minusMinutes(5))
+                .endTime(LocalDateTime.now().plusHours(2))
+                .hideVerdictsUntilEnd(true)
+                .accessCode(null)
+                .createdAt(LocalDateTime.now())
+                .build();
+        lab.addProblem(LabProblem.builder().problem(problem).orderIndex(0).points(100).build());
+        lab = labRepository.save(lab);
+
+        submissionRepository.save(Submission.builder()
+                .problem(problem)
+                .user(student)
+                .labId(lab.getId())
+                .studentName(student.getDisplayName())
+                .language("JAVA")
+                .sourceCode("class Main {}")
+                .verdict("ACCEPTED")
+                .passedCount(1)
+                .totalCount(1)
+                .createdAt(LocalDateTime.now())
+                .build());
+
+        // Student sees ATTEMPTED (not SOLVED) in lab detail while exam is active
+        mockMvc.perform(get("/api/labs/" + lab.getId())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.problems[0].userStatus").value("ATTEMPTED"));
+
+        // Problem list must not leak SOLVED status to student during active exam lab
+        mockMvc.perform(get("/api/problems")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + problem.getId() + ")].userStatus").value("ATTEMPTED"));
+
+        // Leaderboard must not count active exam-mode ACCEPTED submissions
+        mockMvc.perform(get("/api/leaderboard")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.userId == " + student.getId() + ")]").isEmpty());
+
+        // Once the lab ends, SOLVED status and leaderboard entry are revealed
+        lab.setEndTime(LocalDateTime.now().minusMinutes(1));
+        labRepository.saveAndFlush(lab);
+
+        mockMvc.perform(get("/api/labs/" + lab.getId())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.problems[0].userStatus").value("SOLVED"));
+
+        mockMvc.perform(get("/api/problems")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + problem.getId() + ")].userStatus").value("SOLVED"));
+
+        mockMvc.perform(get("/api/leaderboard")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.userId == " + student.getId() + ")].solvedCount").value(1));
+
+        // Unauthenticated call to getSubmissionsByProblem must fail closed
+        SecurityContextHolder.clearContext();
+        assertThrows(AccessDeniedException.class,
+                () -> submissionService.getSubmissionsByProblem(problem.getId()));
     }
 
     private User createUser(String username, String email, String role) {

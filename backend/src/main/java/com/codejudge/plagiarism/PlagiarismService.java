@@ -92,6 +92,7 @@ public class PlagiarismService {
         CachedReport cached = getCachedReport(cacheKey);
         if (cached != null
                 && cached.maxSubmissionId() == snapshot.maxSubId()
+                && cached.submissionCount() == snapshot.subCount()
                 && cached.starterCodeHash() == snapshot.starterHash()) {
             List<PlagiarismPairResponse> reviewed = applyReviewsInTx(problemId, cached.pairs());
             return new AnalysisOutcome(reviewed, null);
@@ -194,7 +195,7 @@ public class PlagiarismService {
         rawPairs.sort(Comparator.comparingDouble(PlagiarismPairResponse::combinedRiskScore)
                 .thenComparingDouble(PlagiarismPairResponse::similarityPercent)
                 .reversed());
-        putCachedReport(cacheKey, new CachedReport(snapshot.maxSubId(), snapshot.starterHash(), rawPairs));
+        putCachedReport(cacheKey, new CachedReport(snapshot.maxSubId(), snapshot.subCount(), snapshot.starterHash(), rawPairs));
         return new AnalysisOutcome(applyReviewsInTx(problemId, rawPairs), submissionById);
     }
 
@@ -651,8 +652,9 @@ public class PlagiarismService {
         Problem problem = problemRepository.findById(problemId)
                 .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + problemId));
         long maxSubId = submissionRepository.findMaxIdByProblemId(problemId).orElse(0L);
+        long subCount = submissionRepository.countByProblemId(problemId);
         String starterCodeJson = problem.getStarterCodeJson();
-        return new ProblemSnapshot(starterCodeJson, Objects.hashCode(starterCodeJson), maxSubId);
+        return new ProblemSnapshot(starterCodeJson, Objects.hashCode(starterCodeJson), maxSubId, subCount);
     }
 
     private List<Submission> loadOrderedSubmissions(Long problemId) {
@@ -669,12 +671,12 @@ public class PlagiarismService {
         return applyReviews(problemId, pairs);
     }
 
-    private record ProblemSnapshot(String starterCodeJson, int starterHash, long maxSubId) {
+    private record ProblemSnapshot(String starterCodeJson, int starterHash, long maxSubId, long subCount) {
     }
 
     private record AnalysisOutcome(List<PlagiarismPairResponse> pairs, Map<Long, Submission> submissionById) {
     }
 
-    private record CachedReport(long maxSubmissionId, int starterCodeHash, List<PlagiarismPairResponse> pairs) {
+    private record CachedReport(long maxSubmissionId, long submissionCount, int starterCodeHash, List<PlagiarismPairResponse> pairs) {
     }
 }
