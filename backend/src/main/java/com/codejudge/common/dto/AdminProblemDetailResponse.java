@@ -13,8 +13,24 @@ public record AdminProblemDetailResponse(
         List<String> tags,
         String constraints,
         Map<String, String> starterCode,
-        List<AdminTestCaseResponse> testCases
+        List<AdminTestCaseResponse> testCases,
+        String problemType,
+        Map<String, String> harnessCode
 ) {
+    public AdminProblemDetailResponse(
+            Long id,
+            String title,
+            String description,
+            String difficulty,
+            Integer timeLimitMs,
+            Integer memoryLimitMb,
+            List<String> tags,
+            String constraints,
+            Map<String, String> starterCode,
+            List<AdminTestCaseResponse> testCases) {
+        this(id, title, description, difficulty, timeLimitMs, memoryLimitMb, tags, constraints, starterCode, testCases, "STANDARD", Map.of());
+    }
+
     public record AdminTestCaseResponse(
             Long id,
             String input,

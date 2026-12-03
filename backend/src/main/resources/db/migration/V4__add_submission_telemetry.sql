@@ -1,0 +1,9 @@
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS coding_duration_ms BIGINT;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS keystroke_count INTEGER;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS paste_count INTEGER;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS pasted_chars INTEGER;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS largest_paste_chars INTEGER;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS tab_blur_count INTEGER;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS integrity_score INTEGER;
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS integrity_level VARCHAR(16);
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS integrity_signals VARCHAR(512);

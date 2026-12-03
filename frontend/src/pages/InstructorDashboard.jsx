@@ -3,12 +3,13 @@ import {
   BarChart3,
   Edit3,
   FilePlus2,
+  FlaskConical,
   GitCompareArrows,
   Layers,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bar,
@@ -46,27 +47,36 @@ export default function InstructorDashboard() {
   const [problems, setProblems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [overview, probList] = await Promise.all([
-        getAnalyticsOverview(),
-        getProblems(),
-      ]);
-      setAnalytics(overview);
-      setProblems(probList);
-    } catch (err) {
-      setError(err?.message || 'Failed to load instructor analytics.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    const controller = new AbortController();
+    Promise.all([
+      getAnalyticsOverview({ signal: controller.signal }),
+      getProblems({ signal: controller.signal }),
+    ])
+      .then(([overview, probList]) => {
+        if (controller.signal.aborted) return;
+        setAnalytics(overview);
+        setProblems(probList);
+        setError(null);
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+          setError(err?.message || 'Failed to load instructor analytics.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [reloadTick]);
+
+  const loadDashboard = () => {
+    setLoading(true);
+    setError(null);
+    setReloadTick((t) => t + 1);
+  };
 
   const handleDeleteProblem = async (problem) => {
     if (!window.confirm(`Delete "${problem.title}" and all its submissions?`)) return;
@@ -121,6 +131,13 @@ export default function InstructorDashboard() {
           >
             <GitCompareArrows className="h-3.5 w-3.5 text-accent" />
             Plagiarism Lab
+          </Link>
+          <Link
+            to="/instructor/labs/new"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs font-medium text-text-primary hover:bg-card-hover"
+          >
+            <FlaskConical className="h-3.5 w-3.5 text-accent" />
+            Schedule Lab
           </Link>
           <Link
             to="/instructor/problems/new"

@@ -14,6 +14,11 @@ const VERDICT_CONFIG = {
     spin: true,
     classes: 'border-accent/30 bg-accent-muted text-accent',
   },
+  SUBMITTED: {
+    label: 'Submitted',
+    icon: CheckCircle2,
+    classes: 'border-accent/30 bg-accent-muted text-accent',
+  },
   ACCEPTED: {
     label: 'Accepted',
     icon: CheckCircle2,
@@ -36,6 +41,11 @@ const VERDICT_CONFIG = {
   },
   RUNTIME_ERROR: {
     label: 'Runtime Error',
+    icon: AlertTriangle,
+    classes: 'border-danger/30 bg-danger-muted text-danger',
+  },
+  SYSTEM_ERROR: {
+    label: 'System Error',
     icon: AlertTriangle,
     classes: 'border-danger/30 bg-danger-muted text-danger',
   },

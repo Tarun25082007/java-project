@@ -5,6 +5,7 @@ import com.codejudge.common.dto.ProblemDetailResponse;
 import com.codejudge.common.dto.ProblemSummaryResponse;
 import com.codejudge.data.dto.CreateProblemRequest;
 import com.codejudge.data.service.ProblemService;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -50,7 +51,7 @@ public class ProblemController {
      * Create Problem (POST /api/problems) - INSTRUCTOR only
      */
     @PostMapping
-    public ResponseEntity<ProblemDetailResponse> createProblem(@RequestBody CreateProblemRequest request) {
+    public ResponseEntity<ProblemDetailResponse> createProblem(@Valid @RequestBody CreateProblemRequest request) {
         ProblemDetailResponse created = problemService.createProblem(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
@@ -61,7 +62,7 @@ public class ProblemController {
     @PutMapping("/{id}")
     public ResponseEntity<ProblemDetailResponse> updateProblem(
             @PathVariable Long id,
-            @RequestBody CreateProblemRequest request) {
+            @Valid @RequestBody CreateProblemRequest request) {
         return ResponseEntity.ok(problemService.updateProblem(id, request));
     }
 

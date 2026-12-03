@@ -2,7 +2,7 @@ import { Code2, Lock, Mail, User, UserCheck } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ROLES, useAuth } from '../context/AuthContext';
+import { ROLES, useAuth } from '../context/authContextStore';
 
 export default function Register() {
   const { register } = useAuth();
@@ -13,6 +13,7 @@ export default function Register() {
     email: '',
     password: '',
     role: ROLES.STUDENT,
+    inviteCode: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -22,13 +23,17 @@ export default function Register() {
     setError('');
     setSubmitting(true);
     try {
-      const res = await register({
+      const payload = {
         username: form.username.trim(),
         displayName: form.displayName.trim(),
         email: form.email.trim(),
         password: form.password,
         role: form.role,
-      });
+      };
+      if (form.role === ROLES.INSTRUCTOR && form.inviteCode.trim()) {
+        payload.inviteCode = form.inviteCode.trim();
+      }
+      const res = await register(payload);
       toast.success(`Account created for ${res.user.displayName}`);
       navigate(res.user.role === ROLES.INSTRUCTOR ? '/instructor' : '/problems', { replace: true });
     } catch (err) {
@@ -156,6 +161,22 @@ export default function Register() {
               ))}
             </div>
           </div>
+
+          {form.role === ROLES.INSTRUCTOR ? (
+            <div>
+              <label htmlFor="reg-invite-code" className="mb-1 block text-xs font-medium text-text-secondary">
+                Instructor Invite Code (if required)
+              </label>
+              <input
+                id="reg-invite-code"
+                type="password"
+                value={form.inviteCode}
+                onChange={(e) => setForm((f) => ({ ...f, inviteCode: e.target.value }))}
+                placeholder="Enter invite code..."
+                className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary focus:border-accent focus:outline-none"
+              />
+            </div>
+          ) : null}
 
           <button
             type="submit"

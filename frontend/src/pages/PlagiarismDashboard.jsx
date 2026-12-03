@@ -9,12 +9,19 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import CodeComparison from '../components/CodeComparison';
+import CollusionClustersPanel from '../components/CollusionClustersPanel';
 import FlaggedPairsTable from '../components/FlaggedPairsTable';
 import SimilarityMatrix from '../components/SimilarityMatrix';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import { getMockPlagiarismPairs } from '../data/mockPlagiarism';
 import { MOCK_PROBLEMS } from '../data/mockProblems';
-import { getPlagiarismReport, getProblems, IS_DEMO_MODE } from '../services/api';
+import {
+  getPlagiarismClusters,
+  getPlagiarismReport,
+  getProblems,
+  IS_DEMO_MODE,
+} from '../services/api';
+import { escapeCsvCell } from '../utils/similarity';
 
 const THRESHOLD_PRESETS = [0, 50, 75, 90];
 const REVIEW_FILTERS = ['ALL', 'PENDING', 'CONFIRMED', 'DISMISSED'];
@@ -30,6 +37,7 @@ export default function PlagiarismDashboard() {
       : paramProblemId || String(problems[0]?.id || '1');
 
   const [pairs, setPairs] = useState([]);
+  const [clusters, setClusters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isMockReport, setIsMockReport] = useState(false);
@@ -47,30 +55,47 @@ export default function PlagiarismDashboard() {
       .then((list) => {
         if (controller.signal.aborted || list.length === 0) return;
         setProblems(list);
-        if (!paramProblemId || !list.some((p) => String(p.id) === String(paramProblemId))) {
-          setSearchParams({ problemId: String(list[0].id) }, { replace: true });
-        }
+        setSearchParams((prev) => {
+          const current = prev.get('problemId');
+          if (current && list.some((p) => String(p.id) === String(current))) {
+            return prev;
+          }
+          const next = new URLSearchParams(prev);
+          next.set('problemId', String(list[0].id));
+          return next;
+        }, { replace: true });
       })
       .catch(() => {
         // Handled by main report fetch
       });
     return () => controller.abort();
-  }, [paramProblemId, setSearchParams]);
+  }, [setSearchParams]);
+
+  const clusterThreshold = Math.max(50, threshold);
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
 
-    getPlagiarismReport(selectedProblemId, { crossLanguage, signal: controller.signal })
-      .then((data) => {
+    Promise.all([
+      getPlagiarismReport(selectedProblemId, { crossLanguage, signal: controller.signal }),
+      getPlagiarismClusters(selectedProblemId, {
+        threshold: clusterThreshold,
+        crossLanguage,
+        signal: controller.signal,
+      }).catch(() => []),
+    ])
+      .then(([data, clusterData]) => {
         if (controller.signal.aborted) return;
         const sorted = [...data].sort(
-          (a, b) => (b.similarityPercent || 0) - (a.similarityPercent || 0)
+          (a, b) =>
+            ((b.combinedRiskScore ?? b.similarityPercent ?? 0) -
+              (a.combinedRiskScore ?? a.similarityPercent ?? 0)) ||
+            (b.similarityPercent || 0) - (a.similarityPercent || 0)
         );
         setPairs(sorted);
+        setClusters(Array.isArray(clusterData) ? clusterData : []);
         setError(null);
         setIsMockReport(false);
-        setSelectedPair(sorted[0] || null);
       })
       .catch((err) => {
         if (err?.name === 'AbortError' || controller.signal.aborted) return;
@@ -80,12 +105,12 @@ export default function PlagiarismDashboard() {
             (a, b) => (b.similarityPercent || 0) - (a.similarityPercent || 0)
           );
           setPairs(mockPairs);
-          setSelectedPair(mockPairs[0] || null);
+          setClusters([]);
           setError(null);
           setIsMockReport(true);
         } else {
           setPairs([]);
-          setSelectedPair(null);
+          setClusters([]);
           setIsMockReport(false);
           setError(err?.message || 'Failed to load plagiarism report.');
         }
@@ -95,12 +120,13 @@ export default function PlagiarismDashboard() {
       });
 
     return () => controller.abort();
-  }, [selectedProblemId, crossLanguage, reloadTick]);
+  }, [selectedProblemId, crossLanguage, clusterThreshold, reloadTick]);
 
   const filteredPairs = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return pairs.filter((pair) => {
-      const meetsThreshold = (pair.similarityPercent ?? 0) >= threshold;
+      const effectiveScore = Math.max(pair.similarityPercent ?? 0, pair.combinedRiskScore ?? 0);
+      const meetsThreshold = effectiveScore >= threshold;
       const matchesReview =
         reviewFilter === 'ALL' ||
         String(pair.reviewStatus || 'PENDING').toUpperCase() === reviewFilter;
@@ -114,23 +140,22 @@ export default function PlagiarismDashboard() {
     });
   }, [pairs, threshold, reviewFilter, searchQuery]);
 
-  useEffect(() => {
-    if (filteredPairs.length === 0) {
-      setSelectedPair(null);
-      return;
+  const effectiveSelectedPair = useMemo(() => {
+    if (filteredPairs.length === 0) return null;
+    if (
+      selectedPair &&
+      filteredPairs.some(
+        (p) =>
+          (p.submissionAId === selectedPair.submissionAId &&
+            p.submissionBId === selectedPair.submissionBId) ||
+          (p.submissionAId === selectedPair.submissionBId &&
+            p.submissionBId === selectedPair.submissionAId)
+      )
+    ) {
+      return selectedPair;
     }
-    setSelectedPair((prev) => {
-      if (
-        prev &&
-        filteredPairs.some(
-          (p) => p.submissionAId === prev.submissionAId && p.submissionBId === prev.submissionBId
-        )
-      ) {
-        return prev;
-      }
-      return filteredPairs[0];
-    });
-  }, [filteredPairs]);
+    return filteredPairs[0];
+  }, [filteredPairs, selectedPair]);
 
   const handleReviewUpdated = (subAId, subBId, status, notes) => {
     setPairs((prev) =>
@@ -143,19 +168,38 @@ export default function PlagiarismDashboard() {
   };
 
   const handleExportCsv = () => {
-    const headers = ['SubmissionA', 'StudentA', 'SubmissionB', 'StudentB', 'Language', 'Similarity%', 'Status', 'Notes'];
+    const headers = [
+      'SubmissionA',
+      'StudentA',
+      'SubmissionB',
+      'StudentB',
+      'Language',
+      'Similarity%',
+      'CombinedRisk%',
+      'BehaviorScoreA',
+      'SignalsA',
+      'BehaviorScoreB',
+      'SignalsB',
+      'Status',
+      'Notes',
+    ];
     const lines = [
       headers.join(','),
       ...filteredPairs.map((p) =>
         [
           p.submissionAId,
-          `"${String(p.studentA).replaceAll('"', '""')}"`,
+          escapeCsvCell(p.studentA),
           p.submissionBId,
-          `"${String(p.studentB).replaceAll('"', '""')}"`,
-          p.language || '',
+          escapeCsvCell(p.studentB),
+          escapeCsvCell(p.language || ''),
           p.similarityPercent,
-          p.reviewStatus || 'PENDING',
-          `"${String(p.reviewNotes || '').replaceAll('"', '""')}"`,
+          p.combinedRiskScore ?? p.similarityPercent,
+          p.telemetryA?.integrityScore ?? '',
+          escapeCsvCell((p.telemetryA?.integritySignals || []).join('|')),
+          p.telemetryB?.integrityScore ?? '',
+          escapeCsvCell((p.telemetryB?.integritySignals || []).join('|')),
+          escapeCsvCell(p.reviewStatus || 'PENDING'),
+          escapeCsvCell(p.reviewNotes || ''),
         ].join(',')
       ),
     ];
@@ -166,6 +210,11 @@ export default function PlagiarismDashboard() {
     a.download = `plagiarism-problem-${selectedProblemId}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const triggerReload = () => {
+    setLoading(true);
+    setReloadTick((t) => t + 1);
   };
 
   return (
@@ -181,7 +230,10 @@ export default function PlagiarismDashboard() {
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={selectedProblemId}
-            onChange={(e) => setSearchParams({ problemId: e.target.value })}
+            onChange={(e) => {
+              setLoading(true);
+              setSearchParams({ problemId: e.target.value });
+            }}
             aria-label="Select problem"
             className="h-9 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary"
           >
@@ -194,7 +246,10 @@ export default function PlagiarismDashboard() {
 
           <button
             type="button"
-            onClick={() => setCrossLanguage((prev) => !prev)}
+            onClick={() => {
+              setLoading(true);
+              setCrossLanguage((prev) => !prev);
+            }}
             aria-pressed={crossLanguage}
             className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${
               crossLanguage
@@ -217,7 +272,7 @@ export default function PlagiarismDashboard() {
 
           <button
             type="button"
-            onClick={() => setReloadTick((t) => t + 1)}
+            onClick={triggerReload}
             disabled={loading}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary hover:bg-card-hover"
           >
@@ -291,12 +346,12 @@ export default function PlagiarismDashboard() {
       </div>
 
       {loading ? (
-        <LoadingSkeleton lines={6} />
+        <LoadingSkeleton rows={6} />
       ) : error ? (
         <ErrorState
           title="Could not load plagiarism report"
           message={error}
-          onRetry={() => setReloadTick((t) => t + 1)}
+          onRetry={triggerReload}
         />
       ) : filteredPairs.length === 0 ? (
         <EmptyState
@@ -305,18 +360,37 @@ export default function PlagiarismDashboard() {
         />
       ) : (
         <div className="space-y-5">
+          <CollusionClustersPanel
+            clusters={clusters}
+            threshold={clusterThreshold}
+            onSelectEdge={(edgePair) => {
+              const found = pairs.find(
+                (p) =>
+                  (p.submissionAId === edgePair.submissionAId &&
+                    p.submissionBId === edgePair.submissionBId) ||
+                  (p.submissionAId === edgePair.submissionBId &&
+                    p.submissionBId === edgePair.submissionAId)
+              );
+              setSelectedPair(found || edgePair);
+            }}
+          />
           <FlaggedPairsTable
             pairs={filteredPairs}
-            selectedPair={selectedPair}
+            selectedPair={effectiveSelectedPair}
             onSelectPair={setSelectedPair}
           />
           <CodeComparison
             problemId={selectedProblemId}
-            pair={selectedPair}
+            pair={effectiveSelectedPair}
             isMockReport={isMockReport}
             onReviewUpdated={handleReviewUpdated}
           />
-          <SimilarityMatrix pairs={filteredPairs} onSelectPair={setSelectedPair} />
+          <SimilarityMatrix
+            pairs={filteredPairs}
+            threshold={threshold}
+            selectedPair={effectiveSelectedPair}
+            onSelectPair={setSelectedPair}
+          />
         </div>
       )}
     </div>

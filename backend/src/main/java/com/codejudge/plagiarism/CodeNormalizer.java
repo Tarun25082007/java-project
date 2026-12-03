@@ -32,7 +32,7 @@ public final class CodeNormalizer {
     private static final Pattern PYTHON_COMMENTS =
             Pattern.compile("#[^\\r\\n]*");
     private static final Pattern TOKEN_PATTERN = Pattern.compile(
-            "\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'"
+            "\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'"
                     + "|\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?[lLfFdD]?\\b"
                     + "|[A-Za-z_][A-Za-z0-9_]*"
                     + "|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|->|::|<<|>>|\\+=|-=|\\*=|/=|%="

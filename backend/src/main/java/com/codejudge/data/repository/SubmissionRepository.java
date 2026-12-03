@@ -4,6 +4,7 @@ import com.codejudge.data.model.Submission;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -17,6 +18,25 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
     List<Submission> findByProblemId(Long problemId);
 
     List<Submission> findByProblemIdOrderByCreatedAtDesc(Long problemId);
+
+    List<Submission> findByLabIdOrderByCreatedAtDesc(Long labId);
+
+    List<Submission> findByLabIdAndUserIdOrderByCreatedAtDesc(Long labId, Long userId);
+
+    @Query("""
+            SELECT s FROM Submission s
+            LEFT JOIN FETCH s.user
+            WHERE s.labId = :labId
+            ORDER BY s.createdAt DESC
+            """)
+    List<Submission> findByLabIdWithUserOrderByCreatedAtDesc(@Param("labId") Long labId);
+
+    @Query("SELECT s.user.id FROM Submission s WHERE s.id = :id")
+    Optional<Long> findOwnerUserIdById(@Param("id") Long id);
+
+    @Modifying
+    @Query("UPDATE Submission s SET s.labId = null WHERE s.labId = :labId")
+    void clearLabId(@Param("labId") Long labId);
 
     @Query("""
             SELECT s FROM Submission s
@@ -33,9 +53,16 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
             LEFT JOIN FETCH s.user
             LEFT JOIN FETCH s.testCaseResults
             WHERE p.id = :problemId
+              AND (:userId IS NULL OR s.user.id = :userId)
             ORDER BY s.createdAt DESC, s.id DESC
             """)
-    List<Submission> findByProblemIdWithDetailsOrderByCreatedAtDesc(@Param("problemId") Long problemId);
+    List<Submission> findByProblemIdWithDetailsOrderByCreatedAtDesc(
+            @Param("problemId") Long problemId,
+            @Param("userId") Long userId);
+
+    default List<Submission> findByProblemIdWithDetailsOrderByCreatedAtDesc(Long problemId) {
+        return findByProblemIdWithDetailsOrderByCreatedAtDesc(problemId, null);
+    }
 
     @Query(
             value = """

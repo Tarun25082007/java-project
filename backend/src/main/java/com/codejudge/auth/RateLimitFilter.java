@@ -16,8 +16,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
@@ -27,7 +30,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final int maxRequestsPerMinute;
     private final int authMaxRequestsPerMinute;
-    private final ConcurrentHashMap<String, Deque<Long>> requestWindows = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ClientWindow> requestWindows = new ConcurrentHashMap<>();
     private final AtomicLong lastEvictionMs = new AtomicLong(System.currentTimeMillis());
 
     public RateLimitFilter(int maxRequestsPerMinute) {
@@ -49,7 +52,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return true;
         }
         String uri = request.getRequestURI();
-        return uri == null || (!isSubmissionEndpoint(uri) && !isAuthEndpoint(uri));
+        return uri == null || (!isSubmissionEndpoint(uri) && !isAuthEndpoint(uri) && !isLabJoinEndpoint(uri));
     }
 
     @Override
@@ -59,26 +62,30 @@ public class RateLimitFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
         String uri = request.getRequestURI();
-        boolean authEndpoint = isAuthEndpoint(uri);
-        String key = resolveClientKey(request, authEndpoint);
-        int limit = authEndpoint ? authMaxRequestsPerMinute : maxRequestsPerMinute;
+        boolean authOrJoinEndpoint = isAuthEndpoint(uri) || isLabJoinEndpoint(uri);
+        String key = resolveClientKey(request, isAuthEndpoint(uri));
+        int limit = authOrJoinEndpoint ? authMaxRequestsPerMinute : maxRequestsPerMinute;
         long now = System.currentTimeMillis();
 
         evictIfNeeded(now);
 
-        Deque<Long> timestamps = requestWindows.computeIfAbsent(key, k -> new ArrayDeque<>());
+        ClientWindow window = requestWindows.computeIfAbsent(key, k -> new ClientWindow(now));
 
         long retryAfterSeconds = 0;
-        synchronized (timestamps) {
-            while (!timestamps.isEmpty() && now - timestamps.peekFirst() >= WINDOW_MS) {
-                timestamps.pollFirst();
+        window.lock.lock();
+        try {
+            window.lastSeenMs = now;
+            while (!window.timestamps.isEmpty() && now - window.timestamps.peekFirst() >= WINDOW_MS) {
+                window.timestamps.pollFirst();
             }
-            if (timestamps.size() >= limit) {
-                long oldest = timestamps.peekFirst() != null ? timestamps.peekFirst() : now;
+            if (window.timestamps.size() >= limit) {
+                long oldest = window.timestamps.peekFirst() != null ? window.timestamps.peekFirst() : now;
                 retryAfterSeconds = Math.max(1L, (WINDOW_MS - (now - oldest) + 999L) / 1000L);
             } else {
-                timestamps.addLast(now);
+                window.timestamps.addLast(now);
             }
+        } finally {
+            window.lock.unlock();
         }
 
         if (retryAfterSeconds > 0) {
@@ -97,17 +104,29 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if ((now - last >= WINDOW_MS || requestWindows.size() > MAX_TRACKED_KEYS)
                 && lastEvictionMs.compareAndSet(last, now)) {
             evictExpiredWindows(now);
+            if (requestWindows.size() > MAX_TRACKED_KEYS) {
+                int toRemove = requestWindows.size() - MAX_TRACKED_KEYS;
+                Iterator<Map.Entry<String, ClientWindow>> it = requestWindows.entrySet().iterator();
+                while (it.hasNext() && toRemove > 0) {
+                    it.next();
+                    it.remove();
+                    toRemove--;
+                }
+            }
         }
     }
 
     void evictExpiredWindows(long now) {
         requestWindows.entrySet().removeIf(entry -> {
-            Deque<Long> deque = entry.getValue();
-            synchronized (deque) {
-                while (!deque.isEmpty() && now - deque.peekFirst() >= WINDOW_MS) {
-                    deque.pollFirst();
+            ClientWindow window = entry.getValue();
+            window.lock.lock();
+            try {
+                while (!window.timestamps.isEmpty() && now - window.timestamps.peekFirst() >= WINDOW_MS) {
+                    window.timestamps.pollFirst();
                 }
-                return deque.isEmpty();
+                return window.timestamps.isEmpty();
+            } finally {
+                window.lock.unlock();
             }
         });
     }
@@ -117,7 +136,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private boolean isAuthEndpoint(String uri) {
-        return "/api/auth/login".equals(uri) || "/api/auth/register".equals(uri);
+        return "/api/auth/login".equals(uri)
+                || "/api/auth/register".equals(uri)
+                || "/api/auth/refresh".equals(uri);
+    }
+
+    private boolean isLabJoinEndpoint(String uri) {
+        return uri.startsWith("/api/labs/") && uri.endsWith("/join");
     }
 
     private String resolveClientKey(HttpServletRequest request, boolean authEndpoint) {
@@ -129,5 +154,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return "sub:user:" + user.getId();
         }
         return "sub:ip:" + request.getRemoteAddr();
+    }
+
+    private static final class ClientWindow {
+        private final ReentrantLock lock = new ReentrantLock();
+        private final Deque<Long> timestamps = new ArrayDeque<>();
+        private volatile long lastSeenMs;
+
+        private ClientWindow(long lastSeenMs) {
+            this.lastSeenMs = lastSeenMs;
+        }
     }
 }

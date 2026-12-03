@@ -1,19 +1,43 @@
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import AppLayout from './components/AppLayout';
 import ErrorBoundary from './components/ErrorBoundary';
 import ProtectedRoute from './components/ProtectedRoute';
-import { EmptyState } from './components/StatusState';
-import { AuthProvider, ROLES } from './context/AuthContext';
-import CodingWorkspace from './pages/CodingWorkspace';
-import InstructorDashboard from './pages/InstructorDashboard';
-import Leaderboard from './pages/Leaderboard';
-import Login from './pages/Login';
-import PlagiarismDashboard from './pages/PlagiarismDashboard';
-import ProblemEditor from './pages/ProblemEditor';
-import Problems from './pages/Problems';
-import Register from './pages/Register';
-import Submissions from './pages/Submissions';
+import { EmptyState, LoadingSkeleton } from './components/StatusState';
+import { AuthProvider } from './context/AuthContext';
+import { ROLES } from './context/authContextStore';
+
+const CodingWorkspace = lazy(() => import('./pages/CodingWorkspace'));
+const InstructorDashboard = lazy(() => import('./pages/InstructorDashboard'));
+const LabDetail = lazy(() => import('./pages/LabDetail'));
+const LabEditor = lazy(() => import('./pages/LabEditor'));
+const Labs = lazy(() => import('./pages/Labs'));
+const Leaderboard = lazy(() => import('./pages/Leaderboard'));
+const Login = lazy(() => import('./pages/Login'));
+const PlagiarismDashboard = lazy(() => import('./pages/PlagiarismDashboard'));
+const ProblemEditor = lazy(() => import('./pages/ProblemEditor'));
+const Problems = lazy(() => import('./pages/Problems'));
+const Register = lazy(() => import('./pages/Register'));
+const Submissions = lazy(() => import('./pages/Submissions'));
+
+function ProblemEditorRoute() {
+  const { id } = useParams();
+  return <ProblemEditor key={id || 'new'} />;
+}
+
+function LabEditorRoute() {
+  const { id } = useParams();
+  return <LabEditor key={id || 'new'} />;
+}
+
+function PageFallback() {
+  return (
+    <div className="mx-auto max-w-5xl py-6">
+      <LoadingSkeleton rows={6} label="Loading page" />
+    </div>
+  );
+}
 
 function NotFoundPage() {
   return (
@@ -40,58 +64,92 @@ export default function App() {
       <AuthProvider>
         <Toaster theme="dark" position="bottom-right" richColors />
         <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route element={<AppLayout />}>
-              <Route index element={<Navigate to="/problems" replace />} />
-              <Route path="/problems" element={<Problems />} />
-              <Route path="/leaderboard" element={<Leaderboard />} />
-              <Route path="/workspace" element={<Navigate to="/problems" replace />} />
-              <Route path="/workspace/:id" element={<CodingWorkspace />} />
-              <Route
-                path="/submissions"
-                element={
-                  <ProtectedRoute>
-                    <Submissions />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/instructor"
-                element={
-                  <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
-                    <InstructorDashboard />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/instructor/problems/new"
-                element={
-                  <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
-                    <ProblemEditor />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/instructor/problems/:id/edit"
-                element={
-                  <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
-                    <ProblemEditor />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/instructor/plagiarism"
-                element={
-                  <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
-                    <PlagiarismDashboard />
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="*" element={<NotFoundPage />} />
-            </Route>
-          </Routes>
+          <Suspense fallback={<PageFallback />}>
+            <Routes>
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              <Route element={<AppLayout />}>
+                <Route index element={<Navigate to="/problems" replace />} />
+                <Route path="/problems" element={<Problems />} />
+                <Route
+                  path="/labs"
+                  element={
+                    <ProtectedRoute>
+                      <Labs />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/labs/:id"
+                  element={
+                    <ProtectedRoute>
+                      <LabDetail />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/instructor/labs/new"
+                  element={
+                    <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
+                      <LabEditorRoute />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/instructor/labs/:id/edit"
+                  element={
+                    <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
+                      <LabEditorRoute />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/leaderboard" element={<Leaderboard />} />
+                <Route path="/workspace" element={<Navigate to="/problems" replace />} />
+                <Route path="/workspace/:id" element={<CodingWorkspace />} />
+                <Route
+                  path="/submissions"
+                  element={
+                    <ProtectedRoute>
+                      <Submissions />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/instructor"
+                  element={
+                    <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
+                      <InstructorDashboard />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/instructor/problems/new"
+                  element={
+                    <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
+                      <ProblemEditorRoute />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/instructor/problems/:id/edit"
+                  element={
+                    <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
+                      <ProblemEditorRoute />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/instructor/plagiarism"
+                  element={
+                    <ProtectedRoute requiredRole={ROLES.INSTRUCTOR}>
+                      <PlagiarismDashboard />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
+            </Routes>
+          </Suspense>
         </BrowserRouter>
       </AuthProvider>
     </ErrorBoundary>

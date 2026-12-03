@@ -1,6 +1,8 @@
 package com.codejudge.plagiarism;
 
+import com.codejudge.common.dto.CollusionClusterResponse;
 import com.codejudge.common.dto.PlagiarismPairResponse;
+import com.codejudge.common.dto.SubmissionTimelineResponse;
 import com.codejudge.data.exception.ResourceNotFoundException;
 import com.codejudge.data.model.Problem;
 import com.codejudge.data.model.Submission;
@@ -186,5 +188,126 @@ class PlagiarismServiceTest {
         when(problemRepository.findById(999L)).thenReturn(java.util.Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> plagiarismService.analyzeProblem(999L));
+    }
+
+    @Test
+    void analyzeProblem_includesBehavioralTelemetryAndCombinedRisk() {
+        String code = """
+                public class Main {
+                    public static void main(String[] args) {
+                        int sum = 0;
+                        for (int i = 0; i < 10; i++) {
+                            sum += i;
+                        }
+                        System.out.println(sum);
+                    }
+                }
+                """;
+        Problem problem = Problem.builder().id(1L).build();
+        Submission subA = Submission.builder()
+                .id(10L).problem(problem).studentName("Alice").language("JAVA")
+                .sourceCode(code).verdict("ACCEPTED").createdAt(LocalDateTime.now().minusMinutes(5))
+                .codingDurationMs(12_000L).keystrokeCount(4).pasteCount(1).pastedChars(150)
+                .largestPasteChars(150).tabBlurCount(3).integrityScore(80).integrityLevel("HIGH")
+                .integritySignals("LARGE_PASTE,MINIMAL_TYPING").build();
+        Submission subB = Submission.builder()
+                .id(11L).problem(problem).studentName("Bob").language("JAVA")
+                .sourceCode(code).verdict("ACCEPTED").createdAt(LocalDateTime.now())
+                .codingDurationMs(180_000L).keystrokeCount(160).pasteCount(0).pastedChars(0)
+                .largestPasteChars(0).tabBlurCount(0).integrityScore(0).integrityLevel("LOW")
+                .integritySignals("").build();
+
+        when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
+        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
+
+        List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
+
+        assertEquals(1, pairs.size());
+        PlagiarismPairResponse pair = pairs.getFirst();
+        assertNotNull(pair.telemetryA());
+        assertNotNull(pair.telemetryB());
+        assertEquals("HIGH", pair.telemetryA().integrityLevel());
+        assertEquals("LOW", pair.telemetryB().integrityLevel());
+        assertEquals(93.0, pair.combinedRiskScore());
+    }
+
+    @Test
+    void detectClusters_groupsConnectedStudentsAboveThreshold() {
+        String sharedCode = """
+                public class Main {
+                    public static void main(String[] args) {
+                        int sum = 0;
+                        for (int i = 0; i < 20; i++) {
+                            sum += i * 2;
+                        }
+                        System.out.println(sum);
+                    }
+                }
+                """;
+        String distinctCode = """
+                public class Main {
+                    public static void main(String[] args) {
+                        String s = "unique";
+                        System.out.println(s.length() + 99);
+                    }
+                }
+                """;
+        Problem problem = Problem.builder().id(1L).build();
+        Submission a = Submission.builder().id(1L).problem(problem).studentName("Alice").language("JAVA")
+                .sourceCode(sharedCode).verdict("ACCEPTED").createdAt(LocalDateTime.now().minusMinutes(10)).build();
+        Submission b = Submission.builder().id(2L).problem(problem).studentName("Bob").language("JAVA")
+                .sourceCode(sharedCode).verdict("ACCEPTED").createdAt(LocalDateTime.now().minusMinutes(5)).build();
+        Submission c = Submission.builder().id(3L).problem(problem).studentName("Charlie").language("JAVA")
+                .sourceCode(sharedCode).verdict("ACCEPTED").createdAt(LocalDateTime.now().minusMinutes(2)).build();
+        Submission d = Submission.builder().id(4L).problem(problem).studentName("Diana").language("JAVA")
+                .sourceCode(distinctCode).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
+
+        when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
+        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(d, c, b, a));
+
+        List<CollusionClusterResponse> clusters = plagiarismService.detectClusters(1L, 75.0, false);
+        assertEquals(1, clusters.size());
+        assertEquals(3, clusters.getFirst().memberCount());
+        assertEquals(3, clusters.getFirst().edges().size());
+    }
+
+    @Test
+    void getPairTimelines_flagsAbruptFailedToAcceptedJump() {
+        Problem problem = Problem.builder().id(1L).build();
+        Submission a1 = Submission.builder()
+                .id(1L).problem(problem).studentName("Alice").language("JAVA")
+                .sourceCode("public class Main { public static void main(String[] a) { int x = 1; System.out.println(x); } }")
+                .verdict("WRONG_ANSWER").passedCount(0).totalCount(2)
+                .createdAt(LocalDateTime.now().minusMinutes(5)).build();
+        Submission a2 = Submission.builder()
+                .id(2L).problem(problem).studentName("Alice").language("JAVA")
+                .sourceCode("""
+                        public class Main {
+                            public static void main(String[] args) {
+                                int[] nums = {1, 2, 3, 4};
+                                int target = 0;
+                                for (int v : nums) target += v * 3;
+                                System.out.println(target);
+                            }
+                        }
+                        """)
+                .verdict("ACCEPTED").passedCount(2).totalCount(2)
+                .integrityScore(75).integrityLevel("HIGH")
+                .createdAt(LocalDateTime.now().minusMinutes(1)).build();
+        Submission b1 = Submission.builder()
+                .id(3L).problem(problem).studentName("Bob").language("JAVA")
+                .sourceCode("public class Main { public static void main(String[] a) { System.out.println(30); } }")
+                .verdict("ACCEPTED").passedCount(2).totalCount(2)
+                .createdAt(LocalDateTime.now()).build();
+
+        when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
+        when(submissionRepository.findById(2L)).thenReturn(java.util.Optional.of(a2));
+        when(submissionRepository.findById(3L)).thenReturn(java.util.Optional.of(b1));
+        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(b1, a2, a1));
+
+        SubmissionTimelineResponse timelines = plagiarismService.getPairTimelines(1L, 2L, 3L);
+        assertEquals(2, timelines.attemptsA().size());
+        assertTrue(timelines.attemptsA().get(1).abruptJump());
+        assertNotNull(timelines.attemptsA().get(1).jumpReason());
     }
 }

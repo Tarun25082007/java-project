@@ -2,6 +2,7 @@ import { ArrowRight, CheckCircle2, CircleDot, Clock, Cpu } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import DifficultyBadge from './DifficultyBadge';
 import ProblemCard from './ProblemCard';
+import ProblemTypeBadge from './ProblemTypeBadge';
 
 function StatusIcon({ status }) {
   if (status === 'SOLVED') {
@@ -68,12 +69,15 @@ export default function ProblemsTable({ problems }) {
                     #{problem.id}
                   </td>
                   <td className="px-4 py-4">
-                    <Link
-                      to={`/workspace/${problem.id}`}
-                      className="font-medium text-text-primary transition-colors hover:text-accent"
-                    >
-                      {problem.title}
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        to={`/workspace/${problem.id}`}
+                        className="font-medium text-text-primary transition-colors hover:text-accent"
+                      >
+                        {problem.title}
+                      </Link>
+                      <ProblemTypeBadge problemType={problem.problemType} />
+                    </div>
                     {Array.isArray(problem.tags) && problem.tags.length > 0 ? (
                       <div className="mt-1 flex flex-wrap gap-1">
                         {problem.tags.slice(0, 4).map((tag) => (

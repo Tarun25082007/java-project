@@ -8,23 +8,32 @@ export default function Leaderboard() {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-
-  const loadData = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getLeaderboard();
-      setEntries(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setError(err?.message || 'Failed to load leaderboard.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    const controller = new AbortController();
+    getLeaderboard({ signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setEntries(Array.isArray(data) ? data : []);
+        setError(null);
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+          setError(err?.message || 'Failed to load leaderboard.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [reloadTick]);
+
+  const handleRefresh = () => {
+    setLoading(true);
+    setError(null);
+    setReloadTick((t) => t + 1);
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
@@ -41,7 +50,7 @@ export default function Leaderboard() {
 
         <button
           type="button"
-          onClick={loadData}
+          onClick={handleRefresh}
           disabled={loading}
           className="inline-flex items-center gap-2 rounded-lg border border-border-subtle bg-card px-3.5 py-2 text-xs font-medium text-text-primary hover:bg-card-hover disabled:opacity-50"
         >

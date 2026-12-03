@@ -78,7 +78,7 @@ public class SubmissionController {
         Long ownerUserId = submissionService.getSubmissionOwnerId(id);
         boolean isInstructor = currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
         Long viewerUserId = currentUser != null ? currentUser.getId() : null;
-        if (currentUser != null && !isInstructor && ownerUserId != null && !Objects.equals(ownerUserId, viewerUserId)) {
+        if (currentUser != null && !isInstructor && (ownerUserId == null || !Objects.equals(ownerUserId, viewerUserId))) {
             throw new AccessDeniedException("You are not authorized to stream this submission");
         }
         SseEmitter emitter = eventBus != null
@@ -89,7 +89,7 @@ public class SubmissionController {
             if (!"PENDING".equals(current.verdict())) {
                 CompletableFuture.runAsync(
                         emitter::complete,
-                        CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS));
+                        CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS, r -> Thread.ofVirtual().start(r)));
             }
         } catch (IOException | IllegalStateException ex) {
             emitter.completeWithError(ex);

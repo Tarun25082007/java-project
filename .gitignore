@@ -3,6 +3,15 @@ backend/target/
 
 # Local H2 database files
 backend/data/
+*.mv.db
+*.trace.db
+*.lock.db
+
+# Environment & logs
+.env
+.env.*
+!.env.example
+*.log
 
 # IDE & OS
 .idea/

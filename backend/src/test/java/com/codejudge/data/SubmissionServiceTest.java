@@ -1,8 +1,13 @@
 package com.codejudge.data;
 
+import com.codejudge.auth.User;
 import com.codejudge.common.dto.SubmissionCreatedResponse;
 import com.codejudge.common.dto.SubmissionRequest;
 import com.codejudge.common.dto.SubmissionResultResponse;
+import com.codejudge.common.dto.SubmissionTelemetryRequest;
+import org.mockito.ArgumentCaptor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import com.codejudge.data.exception.BadRequestException;
 import com.codejudge.data.exception.ResourceNotFoundException;
 import com.codejudge.data.model.Problem;
@@ -195,5 +200,52 @@ class SubmissionServiceTest {
         when(submissionRepository.findByIdWithResults(999L)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> submissionService.getSubmissionResult(999L));
+    }
+
+    @Test
+    void createSubmission_withTelemetry_persistsRiskAndRedactsForStudent() {
+        Problem problem = Problem.builder()
+                .id(1L).title("Two Sum").description("Desc").difficulty("EASY")
+                .timeLimitMs(2000).memoryLimitMb(256).testCases(new ArrayList<>()).build();
+        when(problemRepository.findById(1L)).thenReturn(Optional.of(problem));
+        when(submissionRepository.save(any(Submission.class))).thenAnswer(inv -> {
+            Submission s = inv.getArgument(0);
+            s.setId(77L);
+            return s;
+        });
+        when(judgeExecutionManager.submitJob(anyString(), anyString(), anyList(), any(), any()))
+                .thenReturn(new CompletableFuture<>());
+
+        String longCode = "import java.util.*; public class Main { public static void main(String[] args) { "
+                + "int a = 1; int b = 2; int c = a + b; System.out.println(c); } }";
+        SubmissionTelemetryRequest telemetry = new SubmissionTelemetryRequest(
+                8_000L, 3, 1, 140, 140, 2);
+
+        User student = User.builder().id(10L).username("alice").displayName("Alice").role("STUDENT").build();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(student, null, List.of()));
+        try {
+            submissionService.createSubmission(new SubmissionRequest(1L, "Alice", "JAVA", longCode, telemetry));
+
+            ArgumentCaptor<Submission> captor = ArgumentCaptor.forClass(Submission.class);
+            verify(submissionRepository).save(captor.capture());
+            Submission saved = captor.getValue();
+            assertNotNull(saved.getIntegrityScore());
+            assertEquals("HIGH", saved.getIntegrityLevel());
+            assertTrue(saved.getIntegritySignals().contains("LARGE_PASTE"));
+
+            when(submissionRepository.findByIdWithResults(77L)).thenReturn(Optional.of(saved));
+            SubmissionResultResponse studentView = submissionService.getSubmissionResult(77L);
+            assertNull(studentView.telemetry(), "Students must not see integrity telemetry");
+
+            User instructor = User.builder().id(1L).username("prof").displayName("Prof").role("INSTRUCTOR").build();
+            SecurityContextHolder.getContext().setAuthentication(
+                    new UsernamePasswordAuthenticationToken(instructor, null, List.of()));
+            SubmissionResultResponse instructorView = submissionService.getSubmissionResult(77L);
+            assertNotNull(instructorView.telemetry());
+            assertEquals("HIGH", instructorView.telemetry().integrityLevel());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
     }
 }

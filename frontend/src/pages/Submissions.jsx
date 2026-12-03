@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, Code2, RefreshCw, Search } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
+import { IntegrityBadge, TelemetrySummaryPanel } from '../components/IntegrityBadge';
 import MonacoCodeEditor from '../components/MonacoCodeEditor';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import VerdictBadge from '../components/VerdictBadge';
@@ -9,13 +10,24 @@ import VerdictPanel from '../components/VerdictPanel';
 import { getSubmissionResult, getSubmissions } from '../services/api';
 import { getLanguageConfig } from '../utils/codeTemplates';
 
-const VERDICTS = ['ALL', 'ACCEPTED', 'WRONG_ANSWER', 'COMPILATION_ERROR', 'TIME_LIMIT_EXCEEDED', 'RUNTIME_ERROR', 'PENDING'];
+const VERDICTS = [
+  'ALL',
+  'ACCEPTED',
+  'WRONG_ANSWER',
+  'COMPILATION_ERROR',
+  'TIME_LIMIT_EXCEEDED',
+  'RUNTIME_ERROR',
+  'PENDING',
+  'SUBMITTED',
+  'SYSTEM_ERROR',
+];
 const LANGUAGES = ['ALL', 'JAVA', 'C', 'PYTHON'];
 
 export default function Submissions() {
   const [pageData, setPageData] = useState({ content: [], page: 0, totalElements: 0, totalPages: 0 });
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const [verdictFilter, setVerdictFilter] = useState('ALL');
   const [languageFilter, setLanguageFilter] = useState('ALL');
@@ -26,45 +38,61 @@ export default function Submissions() {
   const [selectedSubmission, setSelectedSubmission] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState(null);
-
-  const fetchList = useCallback(async (signal) => {
-    setLoadingList(true);
-    setListError(null);
-    try {
-      const res = await getSubmissions({
-        verdict: verdictFilter,
-        language: languageFilter,
-        mine: mineOnly,
-        page,
-        size: 15,
-        signal,
-      });
-      setPageData(res);
-    } catch (err) {
-      if (err?.name !== 'AbortError') {
-        setListError(err?.message || 'Failed to load submissions.');
-      }
-    } finally {
-      setLoadingList(false);
-    }
-  }, [verdictFilter, languageFilter, mineOnly, page]);
+  const detailAbortRef = useRef(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchList(controller.signal);
+    getSubmissions({
+      verdict: verdictFilter,
+      language: languageFilter,
+      mine: mineOnly,
+      page,
+      size: 15,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setPageData(res);
+        setListError(null);
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+          setListError(err?.message || 'Failed to load submissions.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingList(false);
+      });
     return () => controller.abort();
-  }, [fetchList]);
+  }, [verdictFilter, languageFilter, mineOnly, page, reloadTick]);
+
+  useEffect(() => () => detailAbortRef.current?.abort(), []);
+
+  const fetchList = () => {
+    setLoadingList(true);
+    setListError(null);
+    setReloadTick((t) => t + 1);
+  };
 
   const loadSubmissionDetail = async (id) => {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
     setLoadingDetail(true);
     setDetailError(null);
     try {
-      const detail = await getSubmissionResult(id);
-      setSelectedSubmission(detail);
+      const detail = await getSubmissionResult(id, { signal: controller.signal });
+      if (!controller.signal.aborted) {
+        setSelectedSubmission(detail);
+      }
     } catch (err) {
-      setDetailError(err?.message || `Failed to load submission #${id}.`);
+      if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+        setDetailError(err?.message || `Failed to load submission #${id}.`);
+      }
     } finally {
-      setLoadingDetail(false);
+      if (!controller.signal.aborted) {
+        setLoadingDetail(false);
+      }
     }
   };
 
@@ -201,7 +229,16 @@ export default function Submissions() {
                           <span className="truncate text-xs font-semibold text-text-primary">
                             {item.problemTitle || `Problem #${item.problemId}`}
                           </span>
-                          <VerdictBadge verdict={item.verdict} />
+                          <div className="flex items-center gap-1.5">
+                            {item.integrityLevel && item.integrityLevel !== 'LOW' ? (
+                              <IntegrityBadge
+                                compact
+                                level={item.integrityLevel}
+                                score={item.integrityScore}
+                              />
+                            ) : null}
+                            <VerdictBadge verdict={item.verdict} />
+                          </div>
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-secondary">
                           <span>
@@ -278,6 +315,13 @@ export default function Submissions() {
               )}
             </CardBody>
           </Card>
+
+          {selectedSubmission?.telemetry ? (
+            <TelemetrySummaryPanel
+              studentName={selectedSubmission.studentName}
+              telemetry={selectedSubmission.telemetry}
+            />
+          ) : null}
 
           {selectedSubmission?.sourceCode ? (
             <Card>

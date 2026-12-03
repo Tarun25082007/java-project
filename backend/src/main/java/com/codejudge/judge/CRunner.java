@@ -33,7 +33,25 @@ public final class CRunner implements LanguageRunner {
     }
 
     @Override
+    public void writeSource(Path workDir, String sourceCode, String harnessCode) throws IOException {
+        if (harnessCode == null || harnessCode.isBlank()) {
+            writeSource(workDir, sourceCode);
+            return;
+        }
+        Files.writeString(workDir.resolve("solution.c"), sourceCode, StandardCharsets.UTF_8);
+        Files.writeString(workDir.resolve("main.c"), harnessCode, StandardCharsets.UTF_8);
+    }
+
+    @Override
     public Optional<List<String>> compileCommand() {
+        return compileCommand(false);
+    }
+
+    @Override
+    public Optional<List<String>> compileCommand(boolean hasHarness) {
+        if (hasHarness) {
+            return Optional.of(List.of("gcc", "main.c", "solution.c", "-o", binaryName));
+        }
         return Optional.of(List.of("gcc", "main.c", "-o", binaryName));
     }
 

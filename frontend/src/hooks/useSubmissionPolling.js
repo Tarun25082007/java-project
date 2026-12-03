@@ -25,6 +25,7 @@ export function useSubmissionPolling() {
   const abortControllerRef = useRef(null);
   const timerIdRef = useRef(null);
   const sseCloseRef = useRef(null);
+  const sseCloseTimerRef = useRef(null);
   const mountedRef = useRef(true);
   const activeRunIdRef = useRef(0);
 
@@ -33,6 +34,10 @@ export function useSubmissionPolling() {
     if (timerIdRef.current !== null) {
       window.clearTimeout(timerIdRef.current);
       timerIdRef.current = null;
+    }
+    if (sseCloseTimerRef.current !== null) {
+      window.clearTimeout(sseCloseTimerRef.current);
+      sseCloseTimerRef.current = null;
     }
     if (sseCloseRef.current) {
       sseCloseRef.current();
@@ -124,9 +129,12 @@ export function useSubmissionPolling() {
               setPolling(false);
               setTimedOut(false);
               saveSessionSubmission(result);
-              setTimeout(() => {
-                sseCloseRef.current?.();
-                sseCloseRef.current = null;
+              sseCloseTimerRef.current = window.setTimeout(() => {
+                sseCloseTimerRef.current = null;
+                if (activeRunIdRef.current === runId) {
+                  sseCloseRef.current?.();
+                  sseCloseRef.current = null;
+                }
               }, 500);
             }
           },
@@ -144,7 +152,7 @@ export function useSubmissionPolling() {
   );
 
   const submitSolution = useCallback(
-    async ({ problemId, studentName, language, sourceCode }) => {
+    async ({ problemId, studentName, language, sourceCode, labId, telemetry }) => {
       cancelOngoing();
       const runId = activeRunIdRef.current;
 
@@ -164,6 +172,8 @@ export function useSubmissionPolling() {
             ...(studentName ? { studentName: studentName.trim() } : {}),
             language,
             sourceCode,
+            ...(labId != null ? { labId: Number(labId) } : {}),
+            ...(telemetry ? { telemetry } : {}),
           },
           { signal: controller.signal }
         );

@@ -1,9 +1,11 @@
 package com.codejudge.plagiarism;
 
 import com.codejudge.auth.User;
+import com.codejudge.common.dto.CollusionClusterResponse;
 import com.codejudge.common.dto.PlagiarismCompareResponse;
 import com.codejudge.common.dto.PlagiarismPairResponse;
 import com.codejudge.common.dto.PlagiarismReviewResponse;
+import com.codejudge.common.dto.SubmissionTimelineResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -34,6 +36,22 @@ public class PlagiarismController {
             @RequestParam Long submissionAId,
             @RequestParam Long submissionBId) {
         return ResponseEntity.ok(plagiarismService.comparePair(id, submissionAId, submissionBId));
+    }
+
+    @GetMapping("/{id}/plagiarism/clusters")
+    public ResponseEntity<List<CollusionClusterResponse>> getClusters(
+            @PathVariable Long id,
+            @RequestParam(name = "threshold", defaultValue = "75") double threshold,
+            @RequestParam(name = "crossLanguage", defaultValue = "false") boolean crossLanguage) {
+        return ResponseEntity.ok(plagiarismService.detectClusters(id, threshold, crossLanguage));
+    }
+
+    @GetMapping("/{id}/plagiarism/timelines")
+    public ResponseEntity<SubmissionTimelineResponse> getPairTimelines(
+            @PathVariable Long id,
+            @RequestParam Long submissionAId,
+            @RequestParam Long submissionBId) {
+        return ResponseEntity.ok(plagiarismService.getPairTimelines(id, submissionAId, submissionBId));
     }
 
     @PutMapping("/{id}/plagiarism/review")

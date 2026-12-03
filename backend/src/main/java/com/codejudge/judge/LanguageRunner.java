@@ -11,7 +11,15 @@ public sealed interface LanguageRunner permits JavaRunner, CRunner, PythonRunner
 
     void writeSource(Path workDir, String sourceCode) throws IOException;
 
+    default void writeSource(Path workDir, String sourceCode, String harnessCode) throws IOException {
+        writeSource(workDir, sourceCode);
+    }
+
     Optional<List<String>> compileCommand();
+
+    default Optional<List<String>> compileCommand(boolean hasHarness) {
+        return compileCommand();
+    }
 
     String compilerMissingMessage();
 

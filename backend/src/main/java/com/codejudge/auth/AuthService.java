@@ -83,7 +83,22 @@ public class AuthService {
         }
         User user = userRepository.findByEmailIgnoreCase(claims.getSubject())
                 .orElseThrow(() -> new BadCredentialsException("User no longer exists"));
+        Long tokenVer = claims.get("ver", Long.class);
+        if (tokenVer != null && tokenVer != user.getTokenVersion()) {
+            throw new BadCredentialsException("Refresh token has been revoked");
+        }
         return issueTokens(user);
+    }
+
+    @Transactional
+    public void revokeTokens(User user) {
+        if (user == null || user.getId() == null) {
+            return;
+        }
+        userRepository.findById(user.getId()).ifPresent(persisted -> {
+            persisted.setTokenVersion(persisted.getTokenVersion() + 1);
+            userRepository.save(persisted);
+        });
     }
 
     @Transactional(readOnly = true)

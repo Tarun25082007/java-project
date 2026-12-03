@@ -21,6 +21,8 @@ public class JwtService {
 
     public static final String DEFAULT_DEV_SECRET =
             "dev-only-change-me-in-production-codejudge-secret-key-256bits-min";
+    private static final String COMPOSE_PLACEHOLDER_SECRET =
+            "change-me-in-production-32-chars-minimum-secret";
 
     private final SecretKey signingKey;
     private final long accessTtlMs;
@@ -44,9 +46,11 @@ public class JwtService {
             if (secret == null
                     || secret.isBlank()
                     || DEFAULT_DEV_SECRET.equals(secret)
+                    || COMPOSE_PLACEHOLDER_SECRET.equals(secret)
+                    || secret.toLowerCase().contains("change-me")
                     || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
                 throw new IllegalStateException(
-                        "jwt.secret must be explicitly configured with at least 32 bytes in prod profile");
+                        "jwt.secret must be explicitly configured with a non-placeholder value of at least 32 bytes in prod profile");
             }
         }
     }
@@ -78,6 +82,7 @@ public class JwtService {
                 .claim("displayName", user.getDisplayName())
                 .claim("role", user.getRole())
                 .claim("type", tokenType)
+                .claim("ver", user.getTokenVersion())
                 .issuedAt(now)
                 .expiration(expiry)
                 .signWith(signingKey)

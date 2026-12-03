@@ -16,14 +16,19 @@ import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
 import com.codejudge.data.repository.SubmissionRepository;
 import com.codejudge.judge.JudgeMetrics;
+import com.codejudge.labs.LabProblemRepository;
 import com.codejudge.plagiarism.PlagiarismReviewRepository;
 import com.codejudge.plagiarism.PlagiarismService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.*;
 import java.util.function.Function;
@@ -33,20 +38,33 @@ import java.util.stream.Collectors;
 @Transactional
 public class ProblemService {
 
+    private static final Logger log = LoggerFactory.getLogger(ProblemService.class);
     private static final Set<String> VALID_DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final Set<String> VALID_PROBLEM_TYPES = Set.of("STANDARD", "DEBUGGING", "PARTIAL");
+    private static final ObjectMapper DEFAULT_OBJECT_MAPPER = new ObjectMapper();
 
     private final ProblemRepository problemRepository;
     private final SubmissionRepository submissionRepository;
     private final PlagiarismReviewRepository plagiarismReviewRepository;
     private final PlagiarismService plagiarismService;
+    private final LabProblemRepository labProblemRepository;
+    private final ObjectMapper objectMapper;
 
     public ProblemService(ProblemRepository problemRepository) {
-        this(problemRepository, null, null, null);
+        this(problemRepository, null, null, null, null, DEFAULT_OBJECT_MAPPER);
     }
 
     public ProblemService(ProblemRepository problemRepository, SubmissionRepository submissionRepository) {
-        this(problemRepository, submissionRepository, null, null);
+        this(problemRepository, submissionRepository, null, null, null, DEFAULT_OBJECT_MAPPER);
+    }
+
+    public ProblemService(
+            ProblemRepository problemRepository,
+            SubmissionRepository submissionRepository,
+            PlagiarismReviewRepository plagiarismReviewRepository,
+            PlagiarismService plagiarismService) {
+        this(problemRepository, submissionRepository, plagiarismReviewRepository, plagiarismService,
+                null, DEFAULT_OBJECT_MAPPER);
     }
 
     @Autowired
@@ -54,11 +72,15 @@ public class ProblemService {
             ProblemRepository problemRepository,
             SubmissionRepository submissionRepository,
             PlagiarismReviewRepository plagiarismReviewRepository,
-            PlagiarismService plagiarismService) {
+            PlagiarismService plagiarismService,
+            LabProblemRepository labProblemRepository,
+            ObjectMapper objectMapper) {
         this.problemRepository = problemRepository;
         this.submissionRepository = submissionRepository;
         this.plagiarismReviewRepository = plagiarismReviewRepository;
         this.plagiarismService = plagiarismService;
+        this.labProblemRepository = labProblemRepository;
+        this.objectMapper = objectMapper != null ? objectMapper : DEFAULT_OBJECT_MAPPER;
     }
 
     @Transactional(readOnly = true)
@@ -136,7 +158,9 @@ public class ProblemService {
                 parseTags(problem.getTags()),
                 problem.getConstraints(),
                 parseStarterCode(problem.getStarterCodeJson()),
-                allCases
+                allCases,
+                normalizeProblemType(problem.getProblemType()),
+                parseStarterCode(problem.getHarnessCodeJson())
         );
     }
 
@@ -152,6 +176,8 @@ public class ProblemService {
                 .tags(serializeTags(request.tags()))
                 .constraints(request.constraints())
                 .starterCodeJson(serializeStarterCode(request.starterCode()))
+                .problemType(normalizeProblemType(request.problemType()))
+                .harnessCodeJson(serializeStarterCode(request.harnessCode()))
                 .build();
 
         if (request.testCases() != null) {
@@ -195,15 +221,19 @@ public class ProblemService {
         if (request.starterCode() != null) {
             problem.setStarterCodeJson(serializeStarterCode(request.starterCode()));
         }
+        if (request.problemType() != null && !request.problemType().isBlank()) {
+            problem.setProblemType(normalizeProblemType(request.problemType()));
+        }
+        if (request.harnessCode() != null) {
+            problem.setHarnessCodeJson(serializeStarterCode(request.harnessCode()));
+        }
 
         if (request.testCases() != null) {
             diffUpdateTestCases(problem, request.testCases());
         }
 
         Problem updated = problemRepository.save(problem);
-        if (plagiarismService != null) {
-            plagiarismService.evictProblemCache(id);
-        }
+        evictPlagiarismCacheAfterCommit(id);
         return toDetailResponse(updated, loadProblemStatsMap(), Set.of(), Set.of());
     }
 
@@ -248,16 +278,33 @@ public class ProblemService {
         if (!problemRepository.existsById(id)) {
             throw new ResourceNotFoundException("Problem not found with id: " + id);
         }
+        if (labProblemRepository != null) {
+            labProblemRepository.deleteByProblemId(id);
+        }
         if (plagiarismReviewRepository != null) {
             plagiarismReviewRepository.deleteByProblemId(id);
         }
         if (submissionRepository != null) {
             submissionRepository.deleteByProblemId(id);
         }
-        if (plagiarismService != null) {
-            plagiarismService.evictProblemCache(id);
-        }
+        evictPlagiarismCacheAfterCommit(id);
         problemRepository.deleteById(id);
+    }
+
+    private void evictPlagiarismCacheAfterCommit(Long problemId) {
+        if (plagiarismService == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    plagiarismService.evictProblemCache(problemId);
+                }
+            });
+        } else {
+            plagiarismService.evictProblemCache(problemId);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -340,6 +387,12 @@ public class ProblemService {
         if (!VALID_DIFFICULTIES.contains(normalizedDifficulty)) {
             throw new BadRequestException("Problem difficulty must be EASY, MEDIUM, or HARD");
         }
+        if (request.problemType() != null && !request.problemType().isBlank()) {
+            String normalizedType = request.problemType().trim().toUpperCase();
+            if (!VALID_PROBLEM_TYPES.contains(normalizedType)) {
+                throw new BadRequestException("Problem type must be STANDARD, DEBUGGING, or PARTIAL");
+            }
+        }
         if (request.timeLimitMs() != null && (request.timeLimitMs() < 100 || request.timeLimitMs() > 15000)) {
             throw new BadRequestException("Time limit must be between 100 and 15000 ms");
         }
@@ -375,7 +428,8 @@ public class ProblemService {
                 parseTags(problem.getTags()),
                 acceptanceRate,
                 counts[0],
-                userStatus
+                userStatus,
+                normalizeProblemType(problem.getProblemType())
         );
     }
 
@@ -409,8 +463,17 @@ public class ProblemService {
                 parseStarterCode(problem.getStarterCodeJson()),
                 acceptanceRate,
                 resolveUserStatus(problem.getId(), solvedIds, attemptedIds),
-                sampleCases
+                sampleCases,
+                normalizeProblemType(problem.getProblemType())
         );
+    }
+
+    private String normalizeProblemType(String problemType) {
+        if (problemType == null || problemType.isBlank()) {
+            return "STANDARD";
+        }
+        String normalized = problemType.trim().toUpperCase();
+        return VALID_PROBLEM_TYPES.contains(normalized) ? normalized : "STANDARD";
     }
 
     private String resolveUserStatus(Long problemId, Set<Long> solvedIds, Set<Long> attemptedIds) {
@@ -448,8 +511,9 @@ public class ProblemService {
             return Map.of();
         }
         try {
-            return OBJECT_MAPPER.readValue(json, new TypeReference<>() {});
+            return objectMapper.readValue(json, new TypeReference<>() {});
         } catch (JsonProcessingException e) {
+            log.warn("Failed to parse JSON code map: {}", e.getMessage());
             return Map.of();
         }
     }
@@ -459,8 +523,9 @@ public class ProblemService {
             return null;
         }
         try {
-            return OBJECT_MAPPER.writeValueAsString(starterCode);
+            return objectMapper.writeValueAsString(starterCode);
         } catch (JsonProcessingException e) {
+            log.warn("Failed to serialize JSON code map: {}", e.getMessage());
             return null;
         }
     }

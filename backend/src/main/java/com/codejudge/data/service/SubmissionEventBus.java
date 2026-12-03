@@ -1,6 +1,7 @@
 package com.codejudge.data.service;
 
 import com.codejudge.common.dto.SubmissionResultResponse;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -39,10 +40,14 @@ public class SubmissionEventBus {
     }
 
     public void publish(SubmissionResultResponse result) {
-        publish(result, null);
+        publish(result, null, false);
     }
 
     public void publish(SubmissionResultResponse fullResult, Long ownerUserId) {
+        publish(fullResult, ownerUserId, false);
+    }
+
+    public void publish(SubmissionResultResponse fullResult, Long ownerUserId, boolean maskVerdictForStudent) {
         if (fullResult == null || fullResult.id() == null) {
             return;
         }
@@ -51,7 +56,8 @@ public class SubmissionEventBus {
             return;
         }
         for (Subscriber subscriber : list) {
-            SubmissionResultResponse payload = redactIfUnauthorized(fullResult, ownerUserId, subscriber);
+            SubmissionResultResponse payload = redactIfUnauthorized(
+                    fullResult, ownerUserId, subscriber, maskVerdictForStudent);
             try {
                 subscriber.emitter().send(SseEmitter.event()
                         .name("VERDICT_UPDATE")
@@ -67,29 +73,50 @@ public class SubmissionEventBus {
         }
     }
 
+    @PreDestroy
+    void shutdown() {
+        emitters.values().forEach(list -> list.forEach(subscriber -> {
+            try {
+                subscriber.emitter().complete();
+            } catch (Exception ignored) {
+            }
+        }));
+        emitters.clear();
+    }
+
     private SubmissionResultResponse redactIfUnauthorized(
             SubmissionResultResponse fullResult,
             Long ownerUserId,
-            Subscriber subscriber) {
+            Subscriber subscriber,
+            boolean maskVerdictForStudent) {
         boolean authorized = subscriber.isInstructor()
                 || (ownerUserId != null && Objects.equals(ownerUserId, subscriber.viewerUserId()));
-        if (authorized || fullResult.sourceCode() == null) {
+        boolean showTelemetry = subscriber.isInstructor();
+        boolean maskVerdict = !subscriber.isInstructor() && maskVerdictForStudent;
+        if (authorized && showTelemetry && !maskVerdict) {
             return fullResult;
         }
+        if (authorized && fullResult.telemetry() == null && !maskVerdict) {
+            return fullResult;
+        }
+        String visibleVerdict = maskVerdict && !"PENDING".equalsIgnoreCase(fullResult.verdict())
+                ? "SUBMITTED"
+                : fullResult.verdict();
         return new SubmissionResultResponse(
                 fullResult.id(),
                 fullResult.problemId(),
                 fullResult.problemTitle(),
                 fullResult.studentName(),
                 fullResult.language(),
-                null,
-                fullResult.verdict(),
-                fullResult.executionTimeMs(),
-                fullResult.compileOutput(),
-                fullResult.passedCount(),
-                fullResult.totalCount(),
+                authorized ? fullResult.sourceCode() : null,
+                visibleVerdict,
+                maskVerdict ? null : fullResult.executionTimeMs(),
+                maskVerdict ? "" : fullResult.compileOutput(),
+                maskVerdict ? 0 : fullResult.passedCount(),
+                maskVerdict ? 0 : fullResult.totalCount(),
                 fullResult.createdAt(),
-                fullResult.testCaseResults()
+                maskVerdict ? List.of() : fullResult.testCaseResults(),
+                showTelemetry ? fullResult.telemetry() : null
         );
     }
 

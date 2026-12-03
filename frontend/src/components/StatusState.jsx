@@ -1,6 +1,7 @@
 import { AlertCircle, Inbox, RefreshCw } from 'lucide-react';
 
-export function LoadingSkeleton({ rows = 4, label = 'Loading content' }) {
+export function LoadingSkeleton({ rows, lines, label = 'Loading content' }) {
+  const count = rows ?? lines ?? 4;
   return (
     <div
       role="status"
@@ -8,7 +9,7 @@ export function LoadingSkeleton({ rows = 4, label = 'Loading content' }) {
       aria-label={label}
       className="space-y-3"
     >
-      {Array.from({ length: rows }).map((_, index) => (
+      {Array.from({ length: count }).map((_, index) => (
         <div
           key={index}
           className="h-14 w-full animate-pulse rounded-lg border border-border-subtle bg-card/70"

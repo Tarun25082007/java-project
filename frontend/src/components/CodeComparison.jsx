@@ -1,13 +1,19 @@
 import { DiffEditor } from '@monaco-editor/react';
-import { CheckCircle2, Code2, Eye, EyeOff, Save } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Code2, Eye, EyeOff, History, Save } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { getMockCodeComparison } from '../data/mockPlagiarism';
-import { getPlagiarismComparison, updatePlagiarismReview } from '../services/api';
+import {
+  getPlagiarismComparison,
+  getPlagiarismPairTimelines,
+  updatePlagiarismReview,
+} from '../services/api';
 import { getLanguageConfig } from '../utils/codeTemplates';
 import { Card, CardBody, CardHeader, CardTitle } from './Card';
+import { IntegrityBadge, TelemetrySummaryPanel } from './IntegrityBadge';
 import SimilarityBadge from './SimilarityBadge';
 import { LoadingSkeleton } from './StatusState';
+import VerdictBadge from './VerdictBadge';
 
 function CodePane({ studentName, submissionId, language, code, matchedLines, highlightMatches }) {
   const lines = (code || '').split('\n');
@@ -52,6 +58,83 @@ function CodePane({ studentName, submissionId, language, code, matchedLines, hig
   );
 }
 
+function AttemptTimelineColumn({ studentName, attempts }) {
+  return (
+    <div className="rounded-xl border border-border-subtle bg-canvas p-3.5 text-xs">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className="font-semibold text-text-primary">{studentName}</span>
+        <span className="font-mono text-[11px] text-text-muted">
+          {(attempts || []).length} {(attempts || []).length === 1 ? 'attempt' : 'attempts'}
+        </span>
+      </div>
+
+      {!attempts || attempts.length === 0 ? (
+        <p className="text-text-muted">No submission history recorded.</p>
+      ) : (
+        <ol className="space-y-2.5 border-l border-border-subtle pl-3.5">
+          {attempts.map((attempt) => (
+            <li key={attempt.submissionId} className="relative space-y-1">
+              <span
+                className={`absolute top-1.5 -left-[19px] h-2.5 w-2.5 rounded-full border border-canvas ${
+                  attempt.abruptJump
+                    ? 'bg-danger'
+                    : attempt.verdict === 'ACCEPTED'
+                      ? 'bg-success'
+                      : 'bg-text-muted'
+                }`}
+                aria-hidden="true"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-[11px] font-semibold text-text-primary">
+                    #{attempt.submissionId}
+                  </span>
+                  <VerdictBadge verdict={attempt.verdict} />
+                  <span className="font-mono text-[10px] text-text-muted">{attempt.language}</span>
+                </div>
+                {attempt.integrityScore != null ? (
+                  <IntegrityBadge
+                    compact
+                    level={attempt.integrityLevel}
+                    score={attempt.integrityScore}
+                  />
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-secondary">
+                {attempt.totalCount ? (
+                  <span className="font-mono tabular-nums">
+                    {attempt.passedCount ?? 0}/{attempt.totalCount} cases
+                  </span>
+                ) : null}
+                {attempt.similarityFromPrevious != null ? (
+                  <span className="font-mono tabular-nums">
+                    {attempt.similarityFromPrevious}% vs prev
+                  </span>
+                ) : (
+                  <span>Initial attempt</span>
+                )}
+                {attempt.createdAt ? (
+                  <span className="text-text-muted">
+                    {new Date(attempt.createdAt).toLocaleTimeString()}
+                  </span>
+                ) : null}
+              </div>
+
+              {attempt.abruptJump ? (
+                <div className="flex items-start gap-1.5 rounded-lg border border-danger/30 bg-danger-muted/40 px-2.5 py-1.5 text-[11px] text-danger">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{attempt.jumpReason || 'Abrupt failed-to-AC transition detected'}</span>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 export default function CodeComparison({
   problemId,
   pair,
@@ -59,45 +142,71 @@ export default function CodeComparison({
   onReviewUpdated,
 }) {
   const [highlightMatches, setHighlightMatches] = useState(true);
-  const [viewMode, setViewMode] = useState('matched'); // 'matched' | 'diff'
-  const [comparison, setComparison] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [reviewStatus, setReviewStatus] = useState('PENDING');
-  const [reviewNotes, setReviewNotes] = useState('');
+  const [viewMode, setViewMode] = useState('matched'); // 'matched' | 'diff' | 'timelines'
+  const [loadedState, setLoadedState] = useState({ key: null, comparison: null, timelines: null });
+  const [reviewEdits, setReviewEdits] = useState({ key: null, status: null, notes: null });
   const [savingReview, setSavingReview] = useState(false);
 
+  const pairKey = pair ? `${problemId}:${pair.submissionAId}:${pair.submissionBId}` : null;
+
   useEffect(() => {
-    if (!pair) return;
-    if (isMockReport) {
-      const mock = getMockCodeComparison(pair.submissionAId, pair.submissionBId);
-      setComparison(mock);
-      setReviewStatus(pair.reviewStatus || 'PENDING');
-      setReviewNotes(pair.reviewNotes || '');
-      return;
-    }
+    if (!pair || isMockReport) return;
 
     const controller = new AbortController();
-    setLoading(true);
-    getPlagiarismComparison(problemId, pair.submissionAId, pair.submissionBId, {
-      signal: controller.signal,
-    })
-      .then((data) => {
+    Promise.all([
+      getPlagiarismComparison(problemId, pair.submissionAId, pair.submissionBId, {
+        signal: controller.signal,
+      }),
+      getPlagiarismPairTimelines(problemId, pair.submissionAId, pair.submissionBId, {
+        signal: controller.signal,
+      }).catch(() => null),
+    ])
+      .then(([data, timelineData]) => {
         if (controller.signal.aborted) return;
-        setComparison(data);
-        setReviewStatus(data.reviewStatus || 'PENDING');
-        setReviewNotes(data.reviewNotes || '');
+        setLoadedState({ key: pairKey, comparison: data, timelines: timelineData });
       })
       .catch((err) => {
-        if (err?.name !== 'AbortError') {
+        if (err?.name !== 'AbortError' && !controller.signal.aborted) {
           toast.error(err?.message || 'Failed to load code comparison');
+          setLoadedState({ key: pairKey, comparison: null, timelines: null });
         }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => controller.abort();
-  }, [problemId, pair, isMockReport]);
+  }, [problemId, pair, pairKey, isMockReport]);
+
+  const comparison = useMemo(() => {
+    if (!pair) return null;
+    if (isMockReport) {
+      return getMockCodeComparison(pair.submissionAId, pair.submissionBId);
+    }
+    return loadedState.key === pairKey ? loadedState.comparison : null;
+  }, [pair, isMockReport, loadedState, pairKey]);
+
+  const timelines = !isMockReport && loadedState.key === pairKey ? loadedState.timelines : null;
+  const loading = Boolean(pair && !isMockReport && loadedState.key !== pairKey);
+  const reviewStatus =
+    (reviewEdits.key === pairKey && reviewEdits.status !== null
+      ? reviewEdits.status
+      : comparison?.reviewStatus || pair?.reviewStatus) || 'PENDING';
+  const reviewNotes =
+    (reviewEdits.key === pairKey && reviewEdits.notes !== null
+      ? reviewEdits.notes
+      : comparison?.reviewNotes ?? pair?.reviewNotes) || '';
+
+  const setReviewStatus = (status) =>
+    setReviewEdits((prev) => ({
+      key: pairKey,
+      status,
+      notes: prev.key === pairKey ? prev.notes : null,
+    }));
+
+  const setReviewNotes = (notes) =>
+    setReviewEdits((prev) => ({
+      key: pairKey,
+      status: prev.key === pairKey ? prev.status : null,
+      notes,
+    }));
 
   if (!pair) return null;
 
@@ -125,6 +234,9 @@ export default function CodeComparison({
   };
 
   const matchedCount = comparison?.matchedLinesA?.length || pair.matchedLineCount || 0;
+  const telemetryA = comparison?.telemetryA || pair.telemetryA || null;
+  const telemetryB = comparison?.telemetryB || pair.telemetryB || null;
+  const combinedRisk = comparison?.combinedRiskScore ?? pair.combinedRiskScore;
 
   return (
     <Card>
@@ -137,6 +249,11 @@ export default function CodeComparison({
             </span>
           </CardTitle>
           <SimilarityBadge similarityPercent={pair.similarityPercent} />
+          {combinedRisk != null ? (
+            <span className="rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 font-mono text-[11px] font-medium text-text-secondary tabular-nums">
+              Combined Risk: {combinedRisk}%
+            </span>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -158,6 +275,16 @@ export default function CodeComparison({
               }`}
             >
               Monaco Diff
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('timelines')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+                viewMode === 'timelines' ? 'bg-accent text-white' : 'text-text-secondary'
+              }`}
+            >
+              <History className="h-3 w-3" aria-hidden="true" />
+              Timelines
             </button>
           </div>
 
@@ -183,7 +310,31 @@ export default function CodeComparison({
               Highlighted lines indicate matching winnowing k-gram fingerprints ({matchedCount} matched lines).
             </p>
 
-            {viewMode === 'diff' ? (
+            {(telemetryA || telemetryB) ? (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                <TelemetrySummaryPanel studentName={pair.studentA} telemetry={telemetryA} />
+                <TelemetrySummaryPanel studentName={pair.studentB} telemetry={telemetryB} />
+              </div>
+            ) : null}
+
+            {viewMode === 'timelines' ? (
+              timelines ? (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <AttemptTimelineColumn
+                    studentName={timelines.studentA || pair.studentA}
+                    attempts={timelines.attemptsA}
+                  />
+                  <AttemptTimelineColumn
+                    studentName={timelines.studentB || pair.studentB}
+                    attempts={timelines.attemptsB}
+                  />
+                </div>
+              ) : (
+                <p className="rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
+                  Attempt timeline analysis is available when connected to the live backend.
+                </p>
+              )
+            ) : viewMode === 'diff' ? (
               <div className="h-96 overflow-hidden rounded-xl border border-border-subtle">
                 <DiffEditor
                   height="100%"

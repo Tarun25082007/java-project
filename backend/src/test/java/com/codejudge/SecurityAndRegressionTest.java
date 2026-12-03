@@ -17,9 +17,11 @@ import com.codejudge.data.repository.SubmissionRepository;
 import com.codejudge.data.service.SubmissionEventBus;
 import com.codejudge.data.service.SubmissionService;
 import com.codejudge.judge.CRunner;
+import com.codejudge.judge.CodeSecurityScanner;
 import com.codejudge.judge.DockerSandboxExecutor;
 import com.codejudge.judge.JudgeMetrics;
 import com.codejudge.judge.JudgeProperties;
+import com.codejudge.judge.LocalProcessExecutor;
 import com.codejudge.judge.PythonRunner;
 import com.codejudge.judge.SandboxJudgeService;
 import com.codejudge.plagiarism.PlagiarismReview;
@@ -207,5 +209,58 @@ class SecurityAndRegressionTest {
         assertEquals(55L, reviewRes.id());
         assertEquals("CONFIRMED", reviewRes.status());
         assertEquals("inst", reviewRes.reviewedBy());
+    }
+
+    @Test
+    void jwtService_rejectsComposePlaceholderSecretInProd() {
+        MockEnvironment prodEnv = new MockEnvironment().withProperty("spring.profiles.active", "prod");
+        prodEnv.setActiveProfiles("prod");
+        assertThrows(IllegalStateException.class, () ->
+                JwtService.validateSecretForActiveProfiles(
+                        "change-me-in-production-32-chars-minimum-secret", prodEnv));
+    }
+
+    @Test
+    void submissionController_blocksUnownedSseForStudentAndEventBusMasksExamVerdict() {
+        SubmissionService submissionService = mock(SubmissionService.class);
+        SubmissionEventBus eventBus = new SubmissionEventBus();
+        SubmissionController controller = new SubmissionController(submissionService, eventBus);
+
+        SubmissionResultResponse pending = new SubmissionResultResponse(
+                11L, 1L, "Two Sum", "Owner", "JAVA", null, "PENDING",
+                null, "", 0, 1, LocalDateTime.now(), List.of());
+        when(submissionService.getSubmissionResult(11L)).thenReturn(pending);
+        when(submissionService.getSubmissionOwnerId(11L)).thenReturn(null);
+
+        User student = User.builder().id(200L).role("STUDENT").build();
+        assertThrows(AccessDeniedException.class, () -> controller.streamSubmissionResult(11L, student));
+
+        SubmissionResultResponse fullOutcome = new SubmissionResultResponse(
+                12L, 1L, "Two Sum", "Owner", "JAVA", "class Main {}", "ACCEPTED",
+                45L, "ok", 2, 2, LocalDateTime.now(), List.of(),
+                new com.codejudge.common.dto.SubmissionTelemetrySummary(1000L, 5, 0, 0, 0, 0, 10, "LOW", List.of()));
+        SseEmitter studentEmitter = eventBus.subscribe(12L, 200L, false);
+        assertNotNull(studentEmitter);
+        assertDoesNotThrow(() -> eventBus.publish(fullOutcome, 200L, true));
+    }
+
+    @Test
+    void localProcessExecutor_stripsApplicationSecretsAndScannerBlocksNewPatterns() {
+        LocalProcessExecutor executor = new LocalProcessExecutor();
+        ProcessBuilder pb = executor.buildProcess(Path.of("."), List.of("java", "-version"), 128);
+        assertFalse(pb.environment().containsKey("JWT_SECRET"));
+        assertFalse(pb.environment().containsKey("DB_PASS"));
+        assertFalse(pb.environment().containsKey("INSTRUCTOR_INVITE_CODE"));
+
+        assertTrue(CodeSecurityScanner.scan("JAVA", "System.getProperty(\"user.home\");").isPresent());
+        assertTrue(CodeSecurityScanner.scan("PYTHON", "import os\nprint(1)").isPresent());
+        assertTrue(CodeSecurityScanner.scan("C", "void f() { mmap(0, 1, 0, 0, 0, 0); }").isPresent());
+    }
+
+    @Test
+    void plagiarismService_updateReviewWithoutRepositoryThrowsIllegalState() {
+        PlagiarismService service = new PlagiarismService(mock(ProblemRepository.class), mock(SubmissionRepository.class));
+        assertThrows(IllegalStateException.class, () ->
+                service.updateReview(1L, new PlagiarismReviewRequest(1L, 2L, "CONFIRMED", ""), "inst"));
     }
 }

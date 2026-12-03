@@ -4,6 +4,8 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -21,9 +23,25 @@ public class TempDirJanitor {
     private static final Logger log = LoggerFactory.getLogger(TempDirJanitor.class);
     private static final String JUDGE_DIR_PREFIX = "judge_";
 
+    private final Path tmpRoot;
+
+    @Autowired
+    public TempDirJanitor() {
+        this(Path.of(System.getProperty("java.io.tmpdir")));
+    }
+
+    public TempDirJanitor(Path tmpRoot) {
+        this.tmpRoot = tmpRoot;
+    }
+
     @PostConstruct
     void onStartup() {
         cleanupOrphanedDirs(Duration.ofMinutes(5));
+    }
+
+    @Scheduled(fixedDelay = 300_000L, initialDelay = 300_000L)
+    void scheduledSweep() {
+        cleanupOrphanedDirs(Duration.ofMinutes(10));
     }
 
     @PreDestroy
@@ -32,7 +50,7 @@ public class TempDirJanitor {
     }
 
     /**
-     * Scans {@code java.io.tmpdir} for orphaned {@code judge_*} directories and deletes them recursively.
+     * Scans the configured temp root for orphaned {@code judge_*} directories and deletes them recursively.
      *
      * @return number of directories successfully removed
      */
@@ -41,14 +59,13 @@ public class TempDirJanitor {
     }
 
     /**
-     * Scans {@code java.io.tmpdir} for orphaned {@code judge_*} directories older than {@code minAge}
+     * Scans the configured temp root for orphaned {@code judge_*} directories older than {@code minAge}
      * and deletes them recursively.
      *
      * @return number of directories successfully removed
      */
     public int cleanupOrphanedDirs(Duration minAge) {
-        Path tmpRoot = Path.of(System.getProperty("java.io.tmpdir"));
-        if (!Files.isDirectory(tmpRoot)) {
+        if (tmpRoot == null || !Files.isDirectory(tmpRoot)) {
             return 0;
         }
 

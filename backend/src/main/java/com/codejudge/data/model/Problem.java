@@ -43,6 +43,13 @@ public class Problem {
     @Column(columnDefinition = "TEXT")
     private String starterCodeJson;
 
+    @Column(nullable = false, length = 32)
+    @Builder.Default
+    private String problemType = "STANDARD"; // STANDARD, DEBUGGING, PARTIAL
+
+    @Column(columnDefinition = "TEXT")
+    private String harnessCodeJson;
+
     @OneToMany(mappedBy = "problem", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default
     private List<TestCase> testCases = new ArrayList<>();

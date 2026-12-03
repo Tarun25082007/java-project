@@ -1,11 +1,12 @@
 import 'katex/dist/katex.min.css';
 import { Check, Clock, Copy, Cpu, FileText, History } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import DifficultyBadge from './DifficultyBadge';
+import ProblemTypeBadge from './ProblemTypeBadge';
 import VerdictBadge from './VerdictBadge';
 
 function CopyButton({ text, label }) {
@@ -43,7 +44,7 @@ function CopyButton({ text, label }) {
   );
 }
 
-export default function ProblemDescriptionPanel({
+export default memo(function ProblemDescriptionPanel({
   problem,
   mySubmissions = [],
   loadingSubmissions = false,
@@ -80,7 +81,7 @@ export default function ProblemDescriptionPanel({
           <History className="h-3.5 w-3.5" aria-hidden="true" />
           <span>My Submissions</span>
           {mySubmissions.length > 0 ? (
-            <span className="rounded-full bg-card px-1.5 py-0.2 font-mono text-[10px] text-text-secondary">
+            <span className="rounded-full bg-card px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
               {mySubmissions.length}
             </span>
           ) : null}
@@ -135,6 +136,7 @@ export default function ProblemDescriptionPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs text-text-muted tabular-nums">#{problem.id}</span>
                 <DifficultyBadge difficulty={problem.difficulty} />
+                <ProblemTypeBadge problemType={problem.problemType} />
                 {tags.map((tag) => (
                   <span
                     key={tag}
@@ -234,4 +236,4 @@ export default function ProblemDescriptionPanel({
       )}
     </div>
   );
-}
+});

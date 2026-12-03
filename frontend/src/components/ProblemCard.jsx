@@ -1,13 +1,17 @@
 import { ArrowRight, Clock, Cpu } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import DifficultyBadge from './DifficultyBadge';
+import ProblemTypeBadge from './ProblemTypeBadge';
 
 export default function ProblemCard({ problem }) {
   return (
     <article className="rounded-xl border border-border-subtle bg-card p-4 transition-colors hover:border-border-strong hover:bg-card-hover/60">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <span className="font-mono text-xs text-text-muted">#{problem.id}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-xs text-text-muted">#{problem.id}</span>
+            <ProblemTypeBadge problemType={problem.problemType} />
+          </div>
           <h3 className="mt-0.5 truncate text-sm font-semibold text-text-primary">
             {problem.title}
           </h3>

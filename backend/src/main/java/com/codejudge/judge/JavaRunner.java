@@ -14,7 +14,7 @@ public final class JavaRunner implements LanguageRunner {
     private static final Pattern PACKAGE_DECLARATION =
             Pattern.compile("(?m)^\\s*package\\s+[\\w.]+\\s*;\\s*\\R?");
     private static final Pattern COMMENTS_AND_STRINGS =
-            Pattern.compile("//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])+'");
+            Pattern.compile("//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])++'");
     private static final Pattern PUBLIC_CLASS_NAME =
             Pattern.compile("\\bpublic\\s+(?:(?:abstract|final|sealed|non-sealed)\\s+)*class\\s+([A-Za-z_$][A-Za-z0-9_$]*)");
     private static final Pattern ANY_CLASS_NAME =
@@ -24,6 +24,7 @@ public final class JavaRunner implements LanguageRunner {
 
     private final int javaMaxMemoryMb;
     private String mainClassName = "Main";
+    private String studentFileName;
 
     public JavaRunner() {
         this(new JudgeProperties());
@@ -44,22 +45,55 @@ public final class JavaRunner implements LanguageRunner {
 
     @Override
     public void writeSource(Path workDir, String sourceCode) throws IOException {
+        this.studentFileName = null;
         String cleaned = PACKAGE_DECLARATION.matcher(sourceCode).replaceFirst("");
-        String codeWithoutCommentsOrStrings = COMMENTS_AND_STRINGS.matcher(cleaned).replaceAll(" ");
-        Matcher classMatcher = PUBLIC_CLASS_NAME.matcher(codeWithoutCommentsOrStrings);
-        if (classMatcher.find()) {
-            this.mainClassName = classMatcher.group(1);
-        } else if (MAIN_METHOD.matcher(codeWithoutCommentsOrStrings).find()) {
-            Matcher anyClassMatcher = ANY_CLASS_NAME.matcher(codeWithoutCommentsOrStrings);
-            this.mainClassName = anyClassMatcher.find() ? anyClassMatcher.group(1) : "Main";
-        } else {
-            this.mainClassName = "Main";
-        }
+        this.mainClassName = detectClassName(cleaned, "Main");
         Files.writeString(workDir.resolve(mainClassName + ".java"), cleaned, StandardCharsets.UTF_8);
     }
 
     @Override
+    public void writeSource(Path workDir, String sourceCode, String harnessCode) throws IOException {
+        if (harnessCode == null || harnessCode.isBlank()) {
+            writeSource(workDir, sourceCode);
+            return;
+        }
+        String cleanedStudent = PACKAGE_DECLARATION.matcher(sourceCode).replaceFirst("");
+        String cleanedHarness = PACKAGE_DECLARATION.matcher(harnessCode).replaceFirst("");
+        this.mainClassName = detectClassName(cleanedHarness, "Main");
+        String studentClass = detectClassName(cleanedStudent, "Solution");
+        if (studentClass.equals(this.mainClassName)) {
+            studentClass = "Solution";
+        }
+        this.studentFileName = studentClass + ".java";
+        Files.writeString(workDir.resolve(this.studentFileName), cleanedStudent, StandardCharsets.UTF_8);
+        Files.writeString(workDir.resolve(this.mainClassName + ".java"), cleanedHarness, StandardCharsets.UTF_8);
+    }
+
+    private String detectClassName(String cleanedSource, String fallback) {
+        String codeWithoutCommentsOrStrings = COMMENTS_AND_STRINGS.matcher(cleanedSource).replaceAll(" ");
+        Matcher classMatcher = PUBLIC_CLASS_NAME.matcher(codeWithoutCommentsOrStrings);
+        if (classMatcher.find()) {
+            return classMatcher.group(1);
+        }
+        if (MAIN_METHOD.matcher(codeWithoutCommentsOrStrings).find()) {
+            Matcher anyClassMatcher = ANY_CLASS_NAME.matcher(codeWithoutCommentsOrStrings);
+            return anyClassMatcher.find() ? anyClassMatcher.group(1) : fallback;
+        }
+        Matcher anyClassMatcher = ANY_CLASS_NAME.matcher(codeWithoutCommentsOrStrings);
+        return anyClassMatcher.find() ? anyClassMatcher.group(1) : fallback;
+    }
+
+    @Override
     public Optional<List<String>> compileCommand() {
+        return compileCommand(false);
+    }
+
+    @Override
+    public Optional<List<String>> compileCommand(boolean hasHarness) {
+        if (hasHarness && studentFileName != null) {
+            return Optional.of(List.of(
+                    "javac", "-J-XX:TieredStopAtLevel=1", mainClassName + ".java", studentFileName));
+        }
         return Optional.of(List.of("javac", "-J-XX:TieredStopAtLevel=1", mainClassName + ".java"));
     }
 

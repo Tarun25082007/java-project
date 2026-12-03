@@ -9,6 +9,7 @@ import com.codejudge.common.dto.SubmissionCreatedResponse;
 import com.codejudge.common.dto.SubmissionRequest;
 import com.codejudge.common.dto.SubmissionResultResponse;
 import com.codejudge.common.dto.SubmissionSummaryResponse;
+import com.codejudge.common.dto.SubmissionTelemetrySummary;
 import com.codejudge.common.dto.TestCaseResultResponse;
 import com.codejudge.data.exception.BadRequestException;
 import com.codejudge.data.exception.ResourceNotFoundException;
@@ -22,11 +23,18 @@ import com.codejudge.judge.JudgeExecutionManager;
 import com.codejudge.judge.JudgeResult;
 import com.codejudge.judge.TestCaseInput;
 import com.codejudge.judge.TestCaseOutcome;
+import com.codejudge.labs.Lab;
+import com.codejudge.labs.LabEnrollmentRepository;
+import com.codejudge.labs.LabRepository;
+import com.codejudge.plagiarism.IntegrityRiskCalculator;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -35,13 +43,16 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -50,18 +61,23 @@ public class SubmissionService {
     private static final Logger log = LoggerFactory.getLogger(SubmissionService.class);
     private static final Set<String> SUPPORTED_LANGUAGES = Set.of("JAVA", "C", "PYTHON");
     private static final String HIDDEN_IO_PLACEHOLDER = "[hidden]";
+    private static final int MAX_SOURCE_CODE_BYTES = 65_536;
+    private static final ObjectMapper DEFAULT_OBJECT_MAPPER = new ObjectMapper();
 
     private final SubmissionRepository submissionRepository;
     private final ProblemRepository problemRepository;
     private final JudgeExecutionManager judgeExecutionManager;
     private final TransactionTemplate transactionTemplate;
     private final SubmissionEventBus eventBus;
+    private final LabRepository labRepository;
+    private final LabEnrollmentRepository labEnrollmentRepository;
+    private final ObjectMapper objectMapper;
 
     public SubmissionService(
             SubmissionRepository submissionRepository,
             ProblemRepository problemRepository,
             JudgeExecutionManager judgeExecutionManager) {
-        this(submissionRepository, problemRepository, judgeExecutionManager, null, null);
+        this(submissionRepository, problemRepository, judgeExecutionManager, null, null, null, null);
     }
 
     public SubmissionService(
@@ -69,7 +85,16 @@ public class SubmissionService {
             ProblemRepository problemRepository,
             JudgeExecutionManager judgeExecutionManager,
             TransactionTemplate transactionTemplate) {
-        this(submissionRepository, problemRepository, judgeExecutionManager, transactionTemplate, null);
+        this(submissionRepository, problemRepository, judgeExecutionManager, transactionTemplate, null, null, null);
+    }
+
+    public SubmissionService(
+            SubmissionRepository submissionRepository,
+            ProblemRepository problemRepository,
+            JudgeExecutionManager judgeExecutionManager,
+            TransactionTemplate transactionTemplate,
+            SubmissionEventBus eventBus) {
+        this(submissionRepository, problemRepository, judgeExecutionManager, transactionTemplate, eventBus, null, null);
     }
 
     @Autowired
@@ -78,12 +103,30 @@ public class SubmissionService {
             ProblemRepository problemRepository,
             JudgeExecutionManager judgeExecutionManager,
             TransactionTemplate transactionTemplate,
-            SubmissionEventBus eventBus) {
+            SubmissionEventBus eventBus,
+            LabRepository labRepository,
+            LabEnrollmentRepository labEnrollmentRepository,
+            ObjectMapper objectMapper) {
         this.submissionRepository = submissionRepository;
         this.problemRepository = problemRepository;
         this.judgeExecutionManager = judgeExecutionManager;
         this.transactionTemplate = transactionTemplate;
         this.eventBus = eventBus;
+        this.labRepository = labRepository;
+        this.labEnrollmentRepository = labEnrollmentRepository;
+        this.objectMapper = objectMapper != null ? objectMapper : DEFAULT_OBJECT_MAPPER;
+    }
+
+    public SubmissionService(
+            SubmissionRepository submissionRepository,
+            ProblemRepository problemRepository,
+            JudgeExecutionManager judgeExecutionManager,
+            TransactionTemplate transactionTemplate,
+            SubmissionEventBus eventBus,
+            LabRepository labRepository,
+            LabEnrollmentRepository labEnrollmentRepository) {
+        this(submissionRepository, problemRepository, judgeExecutionManager, transactionTemplate,
+                eventBus, labRepository, labEnrollmentRepository, DEFAULT_OBJECT_MAPPER);
     }
 
     @Transactional
@@ -94,19 +137,39 @@ public class SubmissionService {
         Problem problem = problemRepository.findById(request.problemId())
                 .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + request.problemId()));
 
+        String normalizedLang = request.language().trim().toUpperCase();
+        Long validatedLabId = validateLabConstraints(request.labId(), problem.getId(), normalizedLang, currentUser);
+
         String ownerName = currentUser != null
                 ? currentUser.getDisplayName()
                 : request.studentName().trim();
 
-        Submission submission = Submission.builder()
+        IntegrityRiskCalculator.Assessment assessment =
+                IntegrityRiskCalculator.evaluate(request.sourceCode(), request.telemetry());
+
+        Submission.SubmissionBuilder builder = Submission.builder()
                 .problem(problem)
                 .user(currentUser)
                 .studentName(ownerName)
-                .language(request.language().trim().toUpperCase())
+                .language(normalizedLang)
                 .sourceCode(request.sourceCode())
                 .verdict("PENDING")
-                .createdAt(LocalDateTime.now())
-                .build();
+                .labId(validatedLabId)
+                .createdAt(LocalDateTime.now());
+
+        if (assessment != null) {
+            builder.codingDurationMs(assessment.codingDurationMs())
+                    .keystrokeCount(assessment.keystrokeCount())
+                    .pasteCount(assessment.pasteCount())
+                    .pastedChars(assessment.pastedChars())
+                    .largestPasteChars(assessment.largestPasteChars())
+                    .tabBlurCount(assessment.tabBlurCount())
+                    .integrityScore(assessment.integrityScore())
+                    .integrityLevel(assessment.integrityLevel())
+                    .integritySignals(assessment.signalsAsCsv());
+        }
+
+        Submission submission = builder.build();
 
         Submission saved = submissionRepository.save(submission);
 
@@ -120,11 +183,14 @@ public class SubmissionService {
         String sourceCode = saved.getSourceCode();
         Integer timeLimitMs = problem.getTimeLimitMs();
         Integer memoryLimitMb = problem.getMemoryLimitMb();
+        String harnessCode = resolveHarnessCode(problem.getHarnessCodeJson(), language);
 
         Runnable dispatchTask = () -> {
             try {
-                judgeExecutionManager.submitJob(language, sourceCode, judgeInputs, timeLimitMs, memoryLimitMb)
-                        .whenComplete((result, ex) -> handleJudgeCompletion(submissionId, problemTestCases, result, ex));
+                var future = harnessCode != null
+                        ? judgeExecutionManager.submitJob(language, sourceCode, judgeInputs, timeLimitMs, memoryLimitMb, harnessCode)
+                        : judgeExecutionManager.submitJob(language, sourceCode, judgeInputs, timeLimitMs, memoryLimitMb);
+                future.whenComplete((result, ex) -> handleJudgeCompletion(submissionId, problemTestCases, result, ex));
             } catch (RejectedExecutionException ex) {
                 log.warn("Judge queue rejected submission {}: {}", submissionId, ex.getMessage());
                 handleJudgeCompletion(submissionId, problemTestCases, null, ex);
@@ -165,14 +231,17 @@ public class SubmissionService {
                 published = persistJudgeOutcome(submissionId, problemTestCases, result, ex);
             }
             if (eventBus != null && published != null) {
-                eventBus.publish(published.response(), published.ownerUserId());
+                eventBus.publish(published.response(), published.ownerUserId(), published.maskVerdictForStudent());
             }
         } catch (Exception e) {
             log.error("Unexpected error saving judge results for submission {}", submissionId, e);
         }
     }
 
-    private record PublishedOutcome(SubmissionResultResponse response, Long ownerUserId) {
+    private record PublishedOutcome(
+            SubmissionResultResponse response,
+            Long ownerUserId,
+            boolean maskVerdictForStudent) {
     }
 
     private PublishedOutcome persistJudgeOutcome(
@@ -198,7 +267,11 @@ public class SubmissionService {
             submission.setPassedCount(0);
             submission.setTotalCount(problemTestCases != null ? problemTestCases.size() : 0);
             Submission saved = submissionRepository.save(submission);
-            return new PublishedOutcome(toResultResponse(saved != null ? saved : submission, null), ownerUserId);
+            Submission persisted = saved != null ? saved : submission;
+            return new PublishedOutcome(
+                    toSseFullResponse(persisted),
+                    ownerUserId,
+                    shouldMaskLabVerdict(persisted, null, null));
         }
 
         submission.setVerdict(result.verdict());
@@ -234,22 +307,30 @@ public class SubmissionService {
         submission.setTotalCount(totalCount);
 
         Submission saved = submissionRepository.save(submission);
+        Submission persisted = saved != null ? saved : submission;
         log.info("Saved final judge outcome for submission {}: verdict={}", submissionId, result.verdict());
-        return new PublishedOutcome(toResultResponse(saved != null ? saved : submission, null), ownerUserId);
+        return new PublishedOutcome(
+                toSseFullResponse(persisted),
+                ownerUserId,
+                shouldMaskLabVerdict(persisted, null, null));
     }
 
     @Transactional(readOnly = true)
     public Long getSubmissionOwnerId(Long id) {
-        return submissionRepository.findByIdWithResults(id)
-                .map(s -> s.getUser() != null ? s.getUser().getId() : null)
-                .orElse(null);
+        return submissionRepository.findOwnerUserIdById(id).orElse(null);
     }
 
     @Transactional(readOnly = true)
     public SubmissionResultResponse getSubmissionResult(Long id) {
         Submission submission = submissionRepository.findByIdWithResults(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Submission not found with id: " + id));
-        return toResultResponse(submission, resolveAuthenticatedUser());
+        User currentUser = resolveAuthenticatedUser();
+        if (currentUser != null && !"INSTRUCTOR".equalsIgnoreCase(currentUser.getRole())) {
+            if (submission.getUser() == null || !submission.getUser().getId().equals(currentUser.getId())) {
+                throw new AccessDeniedException("You are not authorized to view this submission");
+            }
+        }
+        return toResultResponse(submission, currentUser);
     }
 
     @Transactional(readOnly = true)
@@ -258,7 +339,9 @@ public class SubmissionService {
             throw new ResourceNotFoundException("Problem not found with id: " + problemId);
         }
         User currentUser = resolveAuthenticatedUser();
-        return submissionRepository.findByProblemIdWithDetailsOrderByCreatedAtDesc(problemId).stream()
+        boolean isInstructor = currentUser == null || "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
+        Long filterUserId = isInstructor ? null : currentUser.getId();
+        return submissionRepository.findByProblemIdWithDetailsOrderByCreatedAtDesc(problemId, filterUserId).stream()
                 .map(s -> toResultResponse(s, currentUser))
                 .toList();
     }
@@ -272,7 +355,8 @@ public class SubmissionService {
             int page,
             int size) {
         User currentUser = resolveAuthenticatedUser();
-        Long filterUserId = (mine && currentUser != null) ? currentUser.getId() : null;
+        boolean isInstructor = currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
+        Long filterUserId = currentUser != null && (!isInstructor || mine) ? currentUser.getId() : null;
         String normalizedVerdict = (verdict != null && !verdict.isBlank() && !"ALL".equalsIgnoreCase(verdict))
                 ? verdict.trim().toUpperCase()
                 : null;
@@ -290,8 +374,22 @@ public class SubmissionService {
                 PageRequest.of(safePage, safeSize)
         );
 
+        Map<Long, Lab> labsById = Map.of();
+        if (labRepository != null) {
+            List<Long> labIds = resultPage.getContent().stream()
+                    .map(Submission::getLabId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+            if (!labIds.isEmpty()) {
+                labsById = labRepository.findAllById(labIds).stream()
+                        .collect(Collectors.toMap(Lab::getId, Function.identity()));
+            }
+        }
+
+        final Map<Long, Lab> preloadedLabs = labsById;
         List<SubmissionSummaryResponse> content = resultPage.getContent().stream()
-                .map(this::toSummaryResponse)
+                .map(s -> toSummaryResponse(s, currentUser, preloadedLabs))
                 .toList();
 
         return new PageResponse<>(
@@ -326,24 +424,89 @@ public class SubmissionService {
         return entries;
     }
 
-    private SubmissionSummaryResponse toSummaryResponse(Submission submission) {
+    private SubmissionSummaryResponse toSummaryResponse(
+            Submission submission, User currentUser, Map<Long, Lab> preloadedLabs) {
+        boolean maskVerdict = shouldMaskLabVerdict(submission, currentUser, preloadedLabs);
         int passed = submission.getPassedCount() != null ? submission.getPassedCount() : 0;
         int total = submission.getTotalCount() != null ? submission.getTotalCount() : 0;
+        boolean showTelemetry = canViewTelemetry(currentUser);
         return new SubmissionSummaryResponse(
                 submission.getId(),
                 submission.getProblem().getId(),
                 submission.getProblem().getTitle(),
                 submission.getStudentName(),
                 submission.getLanguage(),
+                maskVerdict && !"PENDING".equalsIgnoreCase(submission.getVerdict()) ? "SUBMITTED" : submission.getVerdict(),
+                maskVerdict ? null : submission.getExecutionTimeMs(),
+                maskVerdict ? 0 : passed,
+                maskVerdict ? 0 : total,
+                submission.getCreatedAt(),
+                showTelemetry ? submission.getIntegrityScore() : null,
+                showTelemetry ? submission.getIntegrityLevel() : null
+        );
+    }
+
+    private SubmissionResultResponse toSseFullResponse(Submission submission) {
+        List<TestCaseResultResponse> caseResponses = buildCaseResponses(submission);
+        int passedCount = submission.getPassedCount() != null
+                ? submission.getPassedCount()
+                : (int) caseResponses.stream().filter(c -> Boolean.TRUE.equals(c.passed())).count();
+        int totalCount = submission.getTotalCount() != null
+                ? submission.getTotalCount()
+                : caseResponses.size();
+        return new SubmissionResultResponse(
+                submission.getId(),
+                submission.getProblem() != null ? submission.getProblem().getId() : null,
+                submission.getProblem() != null ? submission.getProblem().getTitle() : null,
+                submission.getStudentName(),
+                submission.getLanguage(),
+                submission.getSourceCode(),
                 submission.getVerdict(),
                 submission.getExecutionTimeMs(),
-                passed,
-                total,
-                submission.getCreatedAt()
+                submission.getCompileOutput(),
+                passedCount,
+                totalCount,
+                submission.getCreatedAt(),
+                caseResponses,
+                IntegrityRiskCalculator.toSummary(submission)
         );
     }
 
     private SubmissionResultResponse toResultResponse(Submission submission, User currentUser) {
+        List<TestCaseResultResponse> caseResponses = buildCaseResponses(submission);
+
+        boolean maskVerdict = shouldMaskLabVerdict(submission, currentUser, null);
+        boolean canViewSource = canViewSourceCode(submission, currentUser);
+        String visibleSource = canViewSource ? submission.getSourceCode() : null;
+        SubmissionTelemetrySummary visibleTelemetry = canViewTelemetry(currentUser)
+                ? IntegrityRiskCalculator.toSummary(submission)
+                : null;
+        int passedCount = submission.getPassedCount() != null
+                ? submission.getPassedCount()
+                : (int) caseResponses.stream().filter(c -> Boolean.TRUE.equals(c.passed())).count();
+        int totalCount = submission.getTotalCount() != null
+                ? submission.getTotalCount()
+                : caseResponses.size();
+
+        return new SubmissionResultResponse(
+                submission.getId(),
+                submission.getProblem() != null ? submission.getProblem().getId() : null,
+                submission.getProblem() != null ? submission.getProblem().getTitle() : null,
+                submission.getStudentName(),
+                submission.getLanguage(),
+                visibleSource,
+                maskVerdict && !"PENDING".equalsIgnoreCase(submission.getVerdict()) ? "SUBMITTED" : submission.getVerdict(),
+                maskVerdict ? null : submission.getExecutionTimeMs(),
+                maskVerdict ? "" : submission.getCompileOutput(),
+                maskVerdict ? 0 : passedCount,
+                maskVerdict ? 0 : totalCount,
+                submission.getCreatedAt(),
+                maskVerdict ? List.of() : caseResponses,
+                visibleTelemetry
+        );
+    }
+
+    private List<TestCaseResultResponse> buildCaseResponses(Submission submission) {
         Map<Long, Boolean> sampleByTestCaseId = submission.getProblem() == null
                 || submission.getProblem().getTestCases() == null
                 ? Map.of()
@@ -351,7 +514,7 @@ public class SubmissionService {
                         .filter(tc -> tc.getId() != null)
                         .collect(Collectors.toMap(TestCase::getId, TestCase::isSample, (a, b) -> a));
 
-        List<TestCaseResultResponse> caseResponses = submission.getTestCaseResults() == null ? List.of() :
+        return submission.getTestCaseResults() == null ? List.of() :
                 submission.getTestCaseResults().stream()
                         .map(res -> {
                             boolean isSample = (res.getTestCaseId() != null
@@ -368,36 +531,15 @@ public class SubmissionService {
                             );
                         })
                         .toList();
+    }
 
-        boolean canViewSource = canViewSourceCode(submission, currentUser);
-        String visibleSource = canViewSource ? submission.getSourceCode() : null;
-        int passedCount = submission.getPassedCount() != null
-                ? submission.getPassedCount()
-                : (int) caseResponses.stream().filter(c -> Boolean.TRUE.equals(c.passed())).count();
-        int totalCount = submission.getTotalCount() != null
-                ? submission.getTotalCount()
-                : caseResponses.size();
-
-        return new SubmissionResultResponse(
-                submission.getId(),
-                submission.getProblem() != null ? submission.getProblem().getId() : null,
-                submission.getProblem() != null ? submission.getProblem().getTitle() : null,
-                submission.getStudentName(),
-                submission.getLanguage(),
-                visibleSource,
-                submission.getVerdict(),
-                submission.getExecutionTimeMs(),
-                submission.getCompileOutput(),
-                passedCount,
-                totalCount,
-                submission.getCreatedAt(),
-                caseResponses
-        );
+    private boolean canViewTelemetry(User currentUser) {
+        return currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
     }
 
     private boolean canViewSourceCode(Submission submission, User currentUser) {
         if (currentUser == null) {
-            return true; // Internal / unit test calls without HTTP auth context
+            return false;
         }
         if ("INSTRUCTOR".equalsIgnoreCase(currentUser.getRole())) {
             return true;
@@ -415,21 +557,26 @@ public class SubmissionService {
         String normalizedLanguage = validateLanguageAndSource(request.language(), request.sourceCode());
 
         RunInputs inputs = transactionTemplate != null
-                ? transactionTemplate.execute(status -> loadRunInputs(request))
-                : loadRunInputs(request);
+                ? transactionTemplate.execute(status -> loadRunInputs(request, normalizedLanguage))
+                : loadRunInputs(request, normalizedLanguage);
 
         JudgeResult result;
         try {
-            result = judgeExecutionManager
-                    .submitJob(
+            var future = inputs.harnessCode() != null
+                    ? judgeExecutionManager.submitJob(
                             normalizedLanguage,
                             request.sourceCode(),
                             inputs.judgeInputs(),
                             inputs.timeLimitMs(),
-                            inputs.memoryLimitMb())
-                    .join();
-        } catch (RejectedExecutionException ex) {
-            throw new BadRequestException("Judge queue is currently full. Please retry shortly.");
+                            inputs.memoryLimitMb(),
+                            inputs.harnessCode())
+                    : judgeExecutionManager.submitJob(
+                            normalizedLanguage,
+                            request.sourceCode(),
+                            inputs.judgeInputs(),
+                            inputs.timeLimitMs(),
+                            inputs.memoryLimitMb());
+            result = future.join();
         } catch (CompletionException ex) {
             Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
             if (cause instanceof RuntimeException runtimeEx) {
@@ -465,11 +612,12 @@ public class SubmissionService {
         );
     }
 
-    private RunInputs loadRunInputs(RunCodeRequest request) {
+    private RunInputs loadRunInputs(RunCodeRequest request, String normalizedLanguage) {
         Problem problem = null;
         if (request.problemId() != null) {
             problem = problemRepository.findById(request.problemId())
                     .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + request.problemId()));
+            validateActiveLabRunAccess(problem.getId(), resolveAuthenticatedUser());
         } else if (request.customInput() == null) {
             throw new BadRequestException("Either problemId or customInput is required");
         }
@@ -492,12 +640,17 @@ public class SubmissionService {
                     .toList();
         }
 
+        String harnessCode = problem != null
+                ? resolveHarnessCode(problem.getHarnessCodeJson(), normalizedLanguage)
+                : null;
+
         return new RunInputs(
                 problem != null ? problem.getId() : null,
                 problem != null ? problem.getTimeLimitMs() : null,
                 problem != null ? problem.getMemoryLimitMb() : null,
                 sampleTestCaseIds,
-                judgeInputs
+                judgeInputs,
+                harnessCode
         );
     }
 
@@ -506,8 +659,121 @@ public class SubmissionService {
             Integer timeLimitMs,
             Integer memoryLimitMb,
             List<Long> sampleTestCaseIds,
-            List<TestCaseInput> judgeInputs
+            List<TestCaseInput> judgeInputs,
+            String harnessCode
     ) {
+    }
+
+    private Long validateLabConstraints(Long labId, Long problemId, String language, User currentUser) {
+        if (labRepository == null) {
+            return labId;
+        }
+        boolean isInstructor = currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
+        if (labId == null) {
+            if (isInstructor || currentUser == null) {
+                return null;
+            }
+            List<Lab> activeLabs = labRepository.findActiveLabsByProblemId(problemId, LocalDateTime.now());
+            for (Lab activeLab : activeLabs) {
+                boolean requiresCode = activeLab.getAccessCode() != null && !activeLab.getAccessCode().isBlank();
+                if (!requiresCode && !activeLab.isHideVerdictsUntilEnd()) {
+                    continue;
+                }
+                boolean enrolled = labEnrollmentRepository != null
+                        && labEnrollmentRepository.existsByLabIdAndUserId(activeLab.getId(), currentUser.getId());
+                if (enrolled) {
+                    enforceLabAllowedLanguage(activeLab, language);
+                    return activeLab.getId();
+                }
+                if (requiresCode) {
+                    throw new BadRequestException(
+                            "This problem is restricted to an active lab; join the lab with its access code first");
+                }
+            }
+            return null;
+        }
+        Lab lab = labRepository.findByIdWithProblems(labId)
+                .orElseThrow(() -> new ResourceNotFoundException("Lab not found with id: " + labId));
+
+        boolean belongsToLab = lab.getProblems() != null && lab.getProblems().stream()
+                .anyMatch(lp -> lp.getProblem().getId().equals(problemId));
+        if (!belongsToLab) {
+            throw new BadRequestException("Problem " + problemId + " is not part of lab " + labId);
+        }
+
+        enforceLabAllowedLanguage(lab, language);
+
+        if (!isInstructor) {
+            LocalDateTime now = LocalDateTime.now();
+            if (now.isBefore(lab.getStartTime())) {
+                throw new BadRequestException("This lab has not started yet");
+            }
+            if (now.isAfter(lab.getEndTime())) {
+                throw new BadRequestException("This lab submission window has ended");
+            }
+            if (lab.getAccessCode() != null && !lab.getAccessCode().isBlank() && currentUser != null
+                    && labEnrollmentRepository != null
+                    && !labEnrollmentRepository.existsByLabIdAndUserId(labId, currentUser.getId())) {
+                throw new BadRequestException("Please join this lab with its access code before submitting");
+            }
+        }
+        return lab.getId();
+    }
+
+    private void validateActiveLabRunAccess(Long problemId, User currentUser) {
+        if (labRepository == null || currentUser == null || "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole())) {
+            return;
+        }
+        List<Lab> activeLabs = labRepository.findActiveLabsByProblemId(problemId, LocalDateTime.now());
+        for (Lab lab : activeLabs) {
+            if (lab.isHideVerdictsUntilEnd()) {
+                throw new BadRequestException("Code runner is disabled while an exam-mode lab is active");
+            }
+            boolean requiresCode = lab.getAccessCode() != null && !lab.getAccessCode().isBlank();
+            if (requiresCode && (labEnrollmentRepository == null
+                    || !labEnrollmentRepository.existsByLabIdAndUserId(lab.getId(), currentUser.getId()))) {
+                throw new BadRequestException("Please join the active lab with its access code before running code");
+            }
+        }
+    }
+
+    private void enforceLabAllowedLanguage(Lab lab, String language) {
+        if (lab.getAllowedLanguages() != null && !lab.getAllowedLanguages().isBlank()) {
+            Set<String> allowed = java.util.Arrays.stream(lab.getAllowedLanguages().split(","))
+                    .map(s -> s.trim().toUpperCase())
+                    .filter(s -> !s.isEmpty())
+                    .collect(Collectors.toSet());
+            if (!allowed.isEmpty() && !allowed.contains(language)) {
+                throw new BadRequestException("Language " + language + " is not permitted in this lab");
+            }
+        }
+    }
+
+    private boolean shouldMaskLabVerdict(Submission submission, User currentUser, Map<Long, Lab> preloadedLabs) {
+        if (submission.getLabId() == null || labRepository == null) {
+            return false;
+        }
+        if (currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole())) {
+            return false;
+        }
+        Lab lab = preloadedLabs != null
+                ? preloadedLabs.get(submission.getLabId())
+                : labRepository.findById(submission.getLabId()).orElse(null);
+        return lab != null && lab.isHideVerdictsUntilEnd() && LocalDateTime.now().isBefore(lab.getEndTime());
+    }
+
+    private String resolveHarnessCode(String harnessCodeJson, String language) {
+        if (harnessCodeJson == null || harnessCodeJson.isBlank() || language == null) {
+            return null;
+        }
+        try {
+            Map<String, String> map = objectMapper.readValue(harnessCodeJson, new TypeReference<>() {});
+            String code = map.get(language.trim().toUpperCase());
+            return (code != null && !code.isBlank()) ? code : null;
+        } catch (Exception e) {
+            log.warn("Failed to parse harnessCodeJson for language {}: {}", language, e.getMessage());
+            return null;
+        }
     }
 
     private TestCase resolveTestCase(List<TestCase> testCases, TestCaseOutcome outcome) {
@@ -553,6 +819,9 @@ public class SubmissionService {
         }
         if (sourceCode == null || sourceCode.isBlank()) {
             throw new BadRequestException("Source code is required");
+        }
+        if (sourceCode.getBytes(StandardCharsets.UTF_8).length > MAX_SOURCE_CODE_BYTES) {
+            throw new BadRequestException("Source code exceeds maximum allowed size of " + MAX_SOURCE_CODE_BYTES + " bytes");
         }
         return normalizedLanguage;
     }

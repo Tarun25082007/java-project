@@ -1,9 +1,9 @@
 import { ChevronDown, ChevronUp, Play, ShieldCheck, Terminal } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import VerdictBadge from './VerdictBadge';
 import VerdictPanel from './VerdictPanel';
 
-export default function TestCasePanel({
+export default memo(function TestCasePanel({
   sampleTestCases = [],
   activeTab,
   onTabChange,
@@ -221,4 +221,4 @@ export default function TestCasePanel({
       </div>
     </div>
   );
-}
+});

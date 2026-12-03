@@ -34,5 +34,9 @@ public class User {
     private String role; // STUDENT or INSTRUCTOR
 
     @Column(nullable = false)
+    @Builder.Default
+    private long tokenVersion = 0L;
+
+    @Column(nullable = false)
     private LocalDateTime createdAt;
 }

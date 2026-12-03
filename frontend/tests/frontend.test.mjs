@@ -18,12 +18,18 @@ import {
   ApiError,
   configureApiAuth,
   createSubmission,
+  getLabById,
+  getLabs,
+  getLabTriage,
+  getPlagiarismClusters,
   getPlagiarismComparison,
+  getPlagiarismPairTimelines,
   getPlagiarismReport,
   getProblemById,
   getProblems,
   getSubmissionResult,
   getSubmissions,
+  joinLab,
   runCode,
   updatePlagiarismReview,
 } from '../src/services/api.js';
@@ -32,7 +38,13 @@ import {
   getLanguageConfig,
   SUPPORTED_LANGUAGES,
 } from '../src/utils/codeTemplates.js';
-import { getSimilarityLevel } from '../src/utils/similarity.js';
+import {
+  escapeCsvCell,
+  formatCodingDuration,
+  formatIntegritySignal,
+  getIntegrityLevelMeta,
+  getSimilarityLevel,
+} from '../src/utils/similarity.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -75,6 +87,17 @@ describe('CodeJudge templates and similarity helpers', () => {
     assert.equal(getSimilarityLevel(74.9).key, 'MODERATE');
     assert.equal(getSimilarityLevel(75).key, 'HIGH');
     assert.equal(getSimilarityLevel(92.5).key, 'HIGH');
+  });
+
+  it('formats integrity signals, coding duration, and behavioral risk badges', () => {
+    assert.equal(formatIntegritySignal('BULK_PASTE'), 'Bulk Paste');
+    assert.equal(formatIntegritySignal('MINIMAL_TYPING'), 'Minimal Typing');
+    assert.equal(formatCodingDuration(0), '—');
+    assert.equal(formatCodingDuration(9200), '9s');
+    assert.equal(formatCodingDuration(125000), '2m 5s');
+    assert.equal(getIntegrityLevelMeta('HIGH', 80).label, 'High Risk');
+    assert.equal(getIntegrityLevelMeta(null, 40).key, 'MODERATE');
+    assert.equal(getIntegrityLevelMeta('LOW', 5).label, 'Organic');
   });
 });
 
@@ -401,5 +424,90 @@ describe('API service contract validation and error handling', () => {
     assert.ok(originalMetaEnv === undefined || typeof originalMetaEnv === 'object');
     await getProblems();
     assert.equal(requestedUrls.length, 1);
+  });
+
+  it('forwards behavioral telemetry in POST /api/submissions when provided', async () => {
+    let sentBody = null;
+    globalThis.fetch = async (_url, init) => {
+      sentBody = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 201,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          id: 101,
+          problemId: 1,
+          studentName: 'Alice',
+          language: 'JAVA',
+          verdict: 'PENDING',
+        }),
+      };
+    };
+
+    const telemetry = {
+      codingDurationMs: 14500,
+      keystrokeCount: 12,
+      pasteCount: 1,
+      pastedChars: 240,
+      largestPasteChars: 240,
+      tabBlurCount: 2,
+    };
+
+    await createSubmission({
+      problemId: 1,
+      studentName: 'Alice',
+      language: 'JAVA',
+      sourceCode: 'public class Main {}',
+      labId: 7,
+      telemetry,
+    });
+
+    assert.deepEqual(sentBody.telemetry, telemetry);
+    assert.equal(sentBody.labId, 7);
+  });
+
+  it('calls plagiarism clusters/timelines and lab endpoints cleanly', async () => {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => (url.includes('/clusters') || url.endsWith('/labs') ? [] : {}),
+      };
+    };
+
+    await getPlagiarismClusters(1, { threshold: 80, crossLanguage: true });
+    await getPlagiarismPairTimelines(1, 10, 11);
+    await getLabs();
+    await getLabById(5);
+    await joinLab(5, 'LAB-101');
+    await getLabTriage(5);
+
+    assert.match(urls[0], /\/api\/problems\/1\/plagiarism\/clusters\?threshold=80&crossLanguage=true$/);
+    assert.match(urls[1], /\/api\/problems\/1\/plagiarism\/timelines\?submissionAId=10&submissionBId=11$/);
+    assert.match(urls[2], /\/api\/labs$/);
+    assert.match(urls[3], /\/api\/labs\/5$/);
+    assert.match(urls[4], /\/api\/labs\/5\/join$/);
+    assert.match(urls[5], /\/api\/labs\/5\/triage$/);
+  });
+
+  it('neutralizes spreadsheet formula injection in CSV export cells', () => {
+    assert.equal(escapeCsvCell('=cmd|"/C calc"!A0'), '"\'=cmd|""/C calc""!A0"');
+    assert.equal(escapeCsvCell('+1+1'), '"\'+1+1"');
+    assert.equal(escapeCsvCell('-2+3'), '"\'-2+3"');
+    assert.equal(escapeCsvCell('@SUM(1,1)'), '"\'@SUM(1,1)"');
+    assert.equal(escapeCsvCell('Alice "A"'), '"Alice ""A"""');
+  });
+
+  it('rejects non-positive IDs in lab and plagiarism API helpers', async () => {
+    await assert.rejects(() => getLabById('abc'), (err) => err instanceof ApiError && err.status === 400);
+    await assert.rejects(() => joinLab(0, 'CODE'), (err) => err instanceof ApiError && err.status === 400);
+    await assert.rejects(() => getLabTriage(-1), (err) => err instanceof ApiError && err.status === 400);
+    await assert.rejects(
+      () => getPlagiarismPairTimelines(1, 'bad', 2),
+      (err) => err instanceof ApiError && err.status === 400
+    );
   });
 });

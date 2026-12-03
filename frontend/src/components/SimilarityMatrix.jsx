@@ -31,11 +31,13 @@ export default function SimilarityMatrix({
       const keyBA = `${pair.submissionBId}-${pair.submissionAId}`;
       pairMap.set(keyAB, pair);
       pairMap.set(keyBA, {
+        ...pair,
         submissionAId: pair.submissionBId,
         submissionBId: pair.submissionAId,
         studentA: pair.studentB,
         studentB: pair.studentA,
-        similarityPercent: pair.similarityPercent,
+        telemetryA: pair.telemetryB,
+        telemetryB: pair.telemetryA,
       });
     }
 

@@ -69,6 +69,17 @@ public class SandboxJudgeService implements JudgeService {
             List<TestCaseInput> testCases,
             Integer timeLimitMs,
             Integer memoryLimitMb) {
+        return evaluate(language, sourceCode, testCases, timeLimitMs, memoryLimitMb, null);
+    }
+
+    @Override
+    public JudgeResult evaluate(
+            String language,
+            String sourceCode,
+            List<TestCaseInput> testCases,
+            Integer timeLimitMs,
+            Integer memoryLimitMb,
+            String harnessCode) {
         if (sourceCode == null) {
             throw new IllegalArgumentException("Source code must not be null");
         }
@@ -97,18 +108,25 @@ public class SandboxJudgeService implements JudgeService {
         if (securityError.isPresent()) {
             return new JudgeResult("RUNTIME_ERROR", 0L, securityError.get(), List.of());
         }
+        if (harnessCode != null && !harnessCode.isBlank()) {
+            Optional<String> harnessSecurityError = CodeSecurityScanner.scan(runner.languageId(), harnessCode);
+            if (harnessSecurityError.isPresent()) {
+                return new JudgeResult("RUNTIME_ERROR", 0L, harnessSecurityError.get(), List.of());
+            }
+        }
 
         List<TestCaseInput> cases = testCases == null ? List.of() : testCases;
         if (cases.isEmpty()) {
             return new JudgeResult("RUNTIME_ERROR", 0L, "No test cases configured for problem.", List.of());
         }
 
+        boolean hasHarness = harnessCode != null && !harnessCode.isBlank();
         Path tempDir = null;
         try {
             tempDir = Files.createTempDirectory("judge_");
-            runner.writeSource(tempDir, sourceCode);
+            runner.writeSource(tempDir, sourceCode, harnessCode);
 
-            Optional<List<String>> compileCmd = runner.compileCommand();
+            Optional<List<String>> compileCmd = runner.compileCommand(hasHarness);
             if (compileCmd.isPresent()) {
                 CompileOutcome compileOutcome = compile(
                         tempDir, compileCmd.get(), runner.compilerMissingMessage(), effectiveJavaMemoryMb);

@@ -1,10 +1,13 @@
 import { ArrowLeft, Play, RotateCcw, Send, Settings2 } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { SUPPORTED_LANGUAGES } from '../utils/codeTemplates';
 
-export default function WorkspaceToolbar({
+export default memo(function WorkspaceToolbar({
   problemId,
+  backTo = '/problems',
+  backLabel = 'Problems',
+  allowedLanguages = null,
   language,
   onLanguageChange,
   onResetCode,
@@ -16,16 +19,20 @@ export default function WorkspaceToolbar({
   onEditorSettingsChange,
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const availableLanguages =
+    Array.isArray(allowedLanguages) && allowedLanguages.length > 0
+      ? SUPPORTED_LANGUAGES.filter((l) => allowedLanguages.includes(l.id))
+      : SUPPORTED_LANGUAGES;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-subtle bg-surface px-3 py-2.5 sm:px-4">
       <div className="flex items-center gap-2.5">
         <Link
-          to="/problems"
+          to={backTo}
           className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-card-hover hover:text-text-primary"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Problems</span>
+          <span>{backLabel}</span>
         </Link>
 
         <span className="hidden font-mono text-xs text-text-muted sm:inline">
@@ -42,7 +49,7 @@ export default function WorkspaceToolbar({
             aria-label="Programming language"
             className="rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 text-xs font-medium text-text-primary focus:border-accent focus:outline-none"
           >
-            {SUPPORTED_LANGUAGES.map((lang) => (
+            {availableLanguages.map((lang) => (
               <option key={lang.id} value={lang.id}>
                 {lang.label}
               </option>
@@ -164,4 +171,4 @@ export default function WorkspaceToolbar({
       </div>
     </div>
   );
-}
+});

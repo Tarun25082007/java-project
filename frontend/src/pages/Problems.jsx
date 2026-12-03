@@ -2,14 +2,17 @@ import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, Search, X } from 'lu
 import { useEffect, useMemo, useState } from 'react';
 import ProblemsTable from '../components/ProblemsTable';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
+import { useAuth } from '../context/authContextStore';
 import { MOCK_PROBLEMS } from '../data/mockProblems';
 import { getProblems, IS_DEMO_MODE } from '../services/api';
 
 const DIFFICULTIES = ['ALL', 'EASY', 'MEDIUM', 'HARD'];
+const PROBLEM_TYPES = ['ALL', 'STANDARD', 'DEBUGGING', 'PARTIAL'];
 const STATUS_FILTERS = ['ALL', 'SOLVED', 'UNSOLVED'];
 const DIFFICULTY_RANK = { EASY: 1, MEDIUM: 2, HARD: 3 };
 
 export default function Problems() {
+  const { loading: authLoading } = useAuth();
   const [problems, setProblems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -18,11 +21,13 @@ export default function Problems() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDifficulty, setSelectedDifficulty] = useState('ALL');
+  const [selectedType, setSelectedType] = useState('ALL');
   const [selectedTag, setSelectedTag] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [sortBy, setSortBy] = useState('id');
 
   useEffect(() => {
+    if (authLoading) return;
     const controller = new AbortController();
 
     getProblems({ signal: controller.signal })
@@ -52,7 +57,7 @@ export default function Problems() {
       });
 
     return () => controller.abort();
-  }, [reloadTick]);
+  }, [reloadTick, authLoading]);
 
   const handleRefresh = () => {
     setLoading(true);
@@ -92,6 +97,9 @@ export default function Problems() {
       const matchesDifficulty =
         selectedDifficulty === 'ALL' ||
         String(problem.difficulty).toUpperCase() === selectedDifficulty;
+      const matchesType =
+        selectedType === 'ALL' ||
+        String(problem.problemType || 'STANDARD').toUpperCase() === selectedType;
       const matchesTag =
         selectedTag === 'ALL' ||
         (Array.isArray(problem.tags) && problem.tags.includes(selectedTag));
@@ -105,7 +113,7 @@ export default function Problems() {
         String(problem.title).toLowerCase().includes(query) ||
         (Array.isArray(problem.tags) &&
           problem.tags.some((t) => t.toLowerCase().includes(query)));
-      return matchesDifficulty && matchesTag && matchesStatus && matchesSearch;
+      return matchesDifficulty && matchesType && matchesTag && matchesStatus && matchesSearch;
     });
 
     return [...list].sort((a, b) => {
@@ -118,17 +126,19 @@ export default function Problems() {
       }
       return Number(a.id) - Number(b.id);
     });
-  }, [problems, searchQuery, selectedDifficulty, selectedTag, selectedStatus, sortBy]);
+  }, [problems, searchQuery, selectedDifficulty, selectedType, selectedTag, selectedStatus, sortBy]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     selectedDifficulty !== 'ALL' ||
+    selectedType !== 'ALL' ||
     selectedTag !== 'ALL' ||
     selectedStatus !== 'ALL';
 
   const clearFilters = () => {
     setSearchQuery('');
     setSelectedDifficulty('ALL');
+    setSelectedType('ALL');
     setSelectedTag('ALL');
     setSelectedStatus('ALL');
   };
@@ -255,6 +265,19 @@ export default function Problems() {
                 );
               })}
             </div>
+
+            <select
+              value={selectedType}
+              onChange={(e) => setSelectedType(e.target.value)}
+              aria-label="Filter by problem mode"
+              className="h-8 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-text-primary focus:border-accent focus:outline-none"
+            >
+              {PROBLEM_TYPES.map((pt) => (
+                <option key={pt} value={pt}>
+                  Mode: {pt}
+                </option>
+              ))}
+            </select>
 
             <select
               value={selectedStatus}

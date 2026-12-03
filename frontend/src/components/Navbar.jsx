@@ -1,14 +1,16 @@
 import { LogIn, LogOut, Menu, ShieldCheck, User, UserPlus } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ROLES, useAuth } from '../context/AuthContext';
+import { ROLES, useAuth } from '../context/authContextStore';
 
 function getPageTitle(pathname, { isInstructor = false, loading = false } = {}) {
   if (pathname.startsWith('/workspace')) return 'Coding Workspace';
   if (pathname.startsWith('/submissions')) return 'Submissions';
   if (pathname.startsWith('/leaderboard')) return 'Leaderboard';
+  if (pathname.startsWith('/labs')) return 'Labs & Assessments';
   if (pathname.startsWith('/instructor')) {
     if (loading || !isInstructor) return 'CodeJudge';
     if (pathname.startsWith('/instructor/problems')) return 'Problem Studio';
+    if (pathname.startsWith('/instructor/labs')) return 'Lab Studio';
     if (pathname.startsWith('/instructor/plagiarism')) return 'Plagiarism Detection';
     return 'Instructor Hub';
   }

@@ -33,6 +33,19 @@ public final class PythonRunner implements LanguageRunner {
     }
 
     @Override
+    public void writeSource(Path workDir, String sourceCode, String harnessCode) throws IOException {
+        if (harnessCode == null || harnessCode.isBlank()) {
+            writeSource(workDir, sourceCode);
+            return;
+        }
+        Files.writeString(workDir.resolve("solution.py"), sourceCode, StandardCharsets.UTF_8);
+        String runnerCode = harnessCode.contains("solution")
+                ? harnessCode
+                : "from solution import *\n" + harnessCode;
+        Files.writeString(workDir.resolve("main.py"), runnerCode, StandardCharsets.UTF_8);
+    }
+
+    @Override
     public Optional<List<String>> compileCommand() {
         return Optional.empty();
     }

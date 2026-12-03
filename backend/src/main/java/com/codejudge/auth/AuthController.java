@@ -61,7 +61,12 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(HttpServletResponse response) {
+    public ResponseEntity<Void> logout(
+            @AuthenticationPrincipal User currentUser,
+            HttpServletResponse response) {
+        if (currentUser != null) {
+            authService.revokeTokens(currentUser);
+        }
         setRefreshCookie(response, "", Duration.ZERO);
         return ResponseEntity.noContent().build();
     }

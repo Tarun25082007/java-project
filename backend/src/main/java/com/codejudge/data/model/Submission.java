@@ -53,6 +53,29 @@ public class Submission {
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
+    private Long codingDurationMs;
+
+    private Integer keystrokeCount;
+
+    private Integer pasteCount;
+
+    private Integer pastedChars;
+
+    private Integer largestPasteChars;
+
+    private Integer tabBlurCount;
+
+    private Integer integrityScore;
+
+    @Column(length = 16)
+    private String integrityLevel;
+
+    @Column(length = 512)
+    private String integritySignals;
+
+    @Column(name = "lab_id")
+    private Long labId;
+
     @OneToMany(mappedBy = "submission", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default
     private List<SubmissionTestCaseResult> testCaseResults = new ArrayList<>();

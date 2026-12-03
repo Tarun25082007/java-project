@@ -23,6 +23,7 @@ export default function ProblemEditor() {
 
   const [loading, setLoading] = useState(isEdit);
   const [loadError, setLoadError] = useState(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [saving, setSaving] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [activeStarterLang, setActiveStarterLang] = useState('JAVA');
@@ -31,47 +32,50 @@ export default function ProblemEditor() {
     title: '',
     description: '',
     difficulty: 'EASY',
+    problemType: 'STANDARD',
     timeLimitMs: 2000,
     memoryLimitMb: 256,
     tagsText: '',
     constraints: '',
     starterCode: { ...CODE_TEMPLATES },
+    harnessCode: { JAVA: '', C: '', PYTHON: '' },
     testCases: [{ id: null, input: '', expectedOutput: '', sample: true }],
   });
 
   useEffect(() => {
     if (!isEdit) return;
-    let active = true;
-    (async () => {
-      try {
-        const data = await getAdminProblemById(id);
-        if (!active) return;
+    const controller = new AbortController();
+    getAdminProblemById(id, { signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
         setForm({
           title: data.title || '',
           description: data.description || '',
           difficulty: data.difficulty || 'EASY',
+          problemType: data.problemType || 'STANDARD',
           timeLimitMs: data.timeLimitMs ?? 2000,
           memoryLimitMb: data.memoryLimitMb ?? 256,
           tagsText: Array.isArray(data.tags) ? data.tags.join(', ') : '',
           constraints: data.constraints || '',
           starterCode: { ...CODE_TEMPLATES, ...(data.starterCode || {}) },
+          harnessCode: { JAVA: '', C: '', PYTHON: '', ...(data.harnessCode || {}) },
           testCases:
             Array.isArray(data.testCases) && data.testCases.length > 0
               ? data.testCases
               : [{ id: null, input: '', expectedOutput: '', sample: true }],
         });
-      } catch (err) {
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return;
         const message = err?.message || 'Failed to load problem details';
-        if (active) setLoadError(message);
+        setLoadError(message);
         toast.error(message);
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [id, isEdit]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [id, isEdit, reloadTick]);
 
   const handleAddTestCase = () => {
     setForm((f) => ({
@@ -102,6 +106,7 @@ export default function ProblemEditor() {
         title: form.title.trim(),
         description: form.description,
         difficulty: form.difficulty,
+        problemType: form.problemType,
         timeLimitMs: Number(form.timeLimitMs),
         memoryLimitMb: Number(form.memoryLimitMb),
         tags: form.tagsText
@@ -110,6 +115,7 @@ export default function ProblemEditor() {
           .filter(Boolean),
         constraints: form.constraints,
         starterCode: form.starterCode,
+        harnessCode: form.problemType === 'STANDARD' ? {} : form.harnessCode,
         testCases: form.testCases.map((tc) => ({
           ...(tc.id ? { id: tc.id } : {}),
           input: tc.input,
@@ -152,7 +158,15 @@ export default function ProblemEditor() {
   if (loadError) {
     return (
       <div className="mx-auto max-w-3xl py-8">
-        <ErrorState title="Unable to load problem" message={loadError} />
+        <ErrorState
+          title="Unable to load problem"
+          message={loadError}
+          onRetry={() => {
+            setLoading(true);
+            setLoadError(null);
+            setReloadTick((t) => t + 1);
+          }}
+        />
       </div>
     );
   }
@@ -221,6 +235,19 @@ export default function ProblemEditor() {
               <option value="EASY">EASY</option>
               <option value="MEDIUM">MEDIUM</option>
               <option value="HARD">HARD</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-secondary">Problem Mode</label>
+            <select
+              value={form.problemType}
+              onChange={(e) => setForm((f) => ({ ...f, problemType: e.target.value }))}
+              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
+            >
+              <option value="STANDARD">STANDARD (stdin/stdout)</option>
+              <option value="DEBUGGING">DEBUGGING (Bug-fix lab)</option>
+              <option value="PARTIAL">PARTIAL (Implement skeleton)</option>
             </select>
           </div>
 
@@ -337,6 +364,33 @@ export default function ProblemEditor() {
           />
         </CardBody>
       </Card>
+
+      {form.problemType !== 'STANDARD' ? (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle>Hidden Evaluation Harness ({activeStarterLang})</CardTitle>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Compiles alongside student code (`Solution.java` / `solution.c` / `solution.py`) without being exposed to students.
+              </p>
+            </div>
+          </CardHeader>
+          <CardBody>
+            <textarea
+              rows={7}
+              value={form.harnessCode[activeStarterLang] || ''}
+              onChange={(e) =>
+                setForm((f) => ({
+                  ...f,
+                  harnessCode: { ...f.harnessCode, [activeStarterLang]: e.target.value },
+                }))
+              }
+              placeholder={`Optional ${activeStarterLang} Main driver that parses stdin and invokes the student's class/function...`}
+              className="w-full rounded-lg border border-border-subtle bg-canvas p-3 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
+            />
+          </CardBody>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">

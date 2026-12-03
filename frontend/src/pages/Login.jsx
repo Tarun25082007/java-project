@@ -2,7 +2,7 @@ import { Code2, Lock, Mail, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextStore';
 import { IS_DEMO_MODE } from '../services/api';
 
 export default function Login() {

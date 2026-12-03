@@ -99,7 +99,24 @@ public final class WinnowingDetector {
         Map<Long, Set<Integer>> mapA = buildFingerprintLineMap(a, k, w, ignoredBoilerplateHashes);
         Map<Long, Set<Integer>> mapB = buildFingerprintLineMap(b, k, w, ignoredBoilerplateHashes);
 
-        if (mapA.isEmpty() || mapB.isEmpty()) {
+        return comparePrecomputed(mapA, mapB);
+    }
+
+    public static Map<Long, Set<Integer>> precomputeFingerprintMap(
+            List<PositionedToken> tokens,
+            Set<Long> ignoredBoilerplateHashes) {
+        if (tokens == null || tokens.isEmpty()) {
+            return Map.of();
+        }
+        int k = Math.min(DEFAULT_K_GRAM, tokens.size());
+        int w = tokens.size() < DEFAULT_K_GRAM ? 1 : DEFAULT_WINDOW;
+        return buildFingerprintLineMap(tokens, k, w, ignoredBoilerplateHashes);
+    }
+
+    public static ComparisonMatch comparePrecomputed(
+            Map<Long, Set<Integer>> mapA,
+            Map<Long, Set<Integer>> mapB) {
+        if (mapA == null || mapB == null || mapA.isEmpty() || mapB.isEmpty()) {
             return new ComparisonMatch(0.0, Set.of(), Set.of());
         }
 

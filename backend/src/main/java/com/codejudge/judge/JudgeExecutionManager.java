@@ -49,8 +49,9 @@ public class JudgeExecutionManager {
     @PreDestroy
     void shutdown() {
         executorService.shutdown();
+        long waitSeconds = Math.max(5L, properties.getMaxSubmissionWallSeconds());
         try {
-            if (!executorService.awaitTermination(5, TimeUnit.SECONDS)) {
+            if (!executorService.awaitTermination(waitSeconds, TimeUnit.SECONDS)) {
                 executorService.shutdownNow();
             }
         } catch (InterruptedException e) {
@@ -76,6 +77,19 @@ public class JudgeExecutionManager {
             List<TestCaseInput> testCases,
             Integer timeLimitMs,
             Integer memoryLimitMb) {
+        return submitJob(language, sourceCode, testCases, timeLimitMs, memoryLimitMb, null);
+    }
+
+    /**
+     * Queues a judge evaluation with optional hidden test harness and per-problem limits on a Virtual Thread.
+     */
+    public CompletableFuture<JudgeResult> submitJob(
+            String language,
+            String sourceCode,
+            List<TestCaseInput> testCases,
+            Integer timeLimitMs,
+            Integer memoryLimitMb,
+            String harnessCode) {
         if (!queueCapacitySemaphore.tryAcquire()) {
             throw new RejectedExecutionException(
                     "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
@@ -105,7 +119,7 @@ public class JudgeExecutionManager {
 
                         long startNanos = System.nanoTime();
                         JudgeResult result = judgeService.evaluate(
-                                language, sourceCode, testCases, timeLimitMs, memoryLimitMb);
+                                language, sourceCode, testCases, timeLimitMs, memoryLimitMb, harnessCode);
                         long wallTimeMs = (System.nanoTime() - startNanos) / 1_000_000L;
 
                         metrics.recordCompletion(result);

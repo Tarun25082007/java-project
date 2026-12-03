@@ -1,16 +1,24 @@
-# React + Vite
+# CodeJudge Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + Vite 8 + Tailwind CSS v4 frontend for the CodeJudge platform (Problems, Timed Labs, Monaco Coding Workspace, Submissions, Leaderboard, Instructor Studio, and Plagiarism/Integrity Dashboard).
 
-Currently, two official plugins are available:
+## Scripts
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```bash
+npm install
+npm run dev      # Start Vite dev server on http://localhost:5173
+npm run lint     # Run oxlint across src/ and tests/
+npm test         # Run Node unit/contract tests (tests/*.test.mjs)
+npm run build    # Build production bundle into dist/
+```
 
-## React Compiler
+## Environment Variables
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+See `.env.example`:
+- `VITE_API_BASE_URL` — Backend origin (default `http://localhost:8080`, set to `""` when proxied behind Nginx `/api/`).
+- `VITE_DEMO_MODE` — Set to `'true'` to enable offline mock fallbacks when the backend is unreachable.
 
-## Expanding the Oxlint configuration
+## Production Container Serving
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+- `Dockerfile` builds a multi-stage `nginxinc/nginx-unprivileged:1.27-alpine` image listening on port `8080`.
+- `nginx.conf` proxies `/api/` and disables `proxy_buffering` only on `/api/submissions/*/stream` SSE routes, while `nginx-security-headers.conf` (`/etc/nginx/snippets/security-headers.conf`) preserves CSP and security headers across `server`, `/assets/`, and `/` location blocks.

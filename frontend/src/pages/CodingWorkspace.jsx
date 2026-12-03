@@ -1,16 +1,17 @@
-import { AlertTriangle, Code2, FileText, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { AlertTriangle, Clock, Code2, FileText, Lock, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import MonacoCodeEditor from '../components/MonacoCodeEditor';
 import ProblemDescriptionPanel from '../components/ProblemDescriptionPanel';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import TestCasePanel from '../components/TestCasePanel';
 import WorkspaceToolbar from '../components/WorkspaceToolbar';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextStore';
 import { getMockProblemDetail } from '../data/mockProblems';
 import { useSubmissionPolling } from '../hooks/useSubmissionPolling';
 import {
+  getLabById,
   getProblemById,
   getSubmissionResult,
   getSubmissions,
@@ -43,14 +44,48 @@ function loadDraftCode(problemId, language, problem = null) {
 
 export default function CodingWorkspace() {
   const { id = '1' } = useParams();
-  return <CodingWorkspaceContent key={id} id={id} />;
+  const [searchParams] = useSearchParams();
+  const labId = searchParams.get('labId');
+  return <CodingWorkspaceContent key={`${id}-${labId || 'solo'}`} id={id} labId={labId} />;
 }
 
-function CodingWorkspaceContent({ id }) {
+function formatLabRemaining(endTimeStr) {
+  if (!endTimeStr) return null;
+  const diffMs = new Date(endTimeStr).getTime() - Date.now();
+  if (!Number.isFinite(diffMs)) return null;
+  if (diffMs <= 0) return 'Ended';
+  const totalSec = Math.floor(diffMs / 1000);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function LabCountdown({ endTime }) {
+  const [remaining, setRemaining] = useState(() => formatLabRemaining(endTime));
+
+  useEffect(() => {
+    if (!endTime) return undefined;
+    const timer = window.setInterval(() => {
+      setRemaining(formatLabRemaining(endTime));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [endTime]);
+
+  if (!remaining) return null;
+  return (
+    <span className="font-mono text-xs font-semibold text-accent tabular-nums">
+      {remaining === 'Ended' ? 'Lab Ended' : `Time Left: ${remaining}`}
+    </span>
+  );
+}
+
+function CodingWorkspaceContent({ id, labId }) {
   const { isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
 
   const [problem, setProblem] = useState(null);
+  const [labContext, setLabContext] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [usingMockData, setUsingMockData] = useState(false);
@@ -58,6 +93,8 @@ function CodingWorkspaceContent({ id }) {
 
   const [language, setLanguage] = useState('JAVA');
   const [code, setCode] = useState(() => loadDraftCode(id, 'JAVA'));
+  const [editorSyncKey, setEditorSyncKey] = useState(0);
+  const codeRef = useRef(code);
   const [editorSettings, setEditorSettings] = useState({
     fontSize: 14,
     wordWrap: 'off',
@@ -85,7 +122,73 @@ function CodingWorkspaceContent({ id }) {
   const dragStartHeightRef = useRef(210);
   const draftTimerRef = useRef(null);
   const languageRef = useRef(language);
-  languageRef.current = language;
+  const problemRef = useRef(problem);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
+
+  useEffect(() => {
+    problemRef.current = problem;
+  }, [problem]);
+  const telemetryRef = useRef({
+    startedAtMs: 0,
+    keystrokeCount: 0,
+    pasteCount: 0,
+    pastedChars: 0,
+    largestPasteChars: 0,
+    tabBlurCount: 0,
+    lastBlurAtMs: 0,
+  });
+
+  useEffect(() => {
+    telemetryRef.current = {
+      startedAtMs: Date.now(),
+      keystrokeCount: 0,
+      pasteCount: 0,
+      pastedChars: 0,
+      largestPasteChars: 0,
+      tabBlurCount: 0,
+      lastBlurAtMs: 0,
+    };
+
+    const recordBlur = () => {
+      const now = Date.now();
+      if (now - telemetryRef.current.lastBlurAtMs >= 500) {
+        telemetryRef.current.tabBlurCount += 1;
+        telemetryRef.current.lastBlurAtMs = now;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        recordBlur();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', recordBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', recordBlur);
+    };
+  }, [id]);
+
+  const handleTelemetryEvent = useCallback((evt) => {
+    if (!evt) return;
+    if (evt.type === 'keystroke') {
+      telemetryRef.current.keystrokeCount += evt.count || 1;
+    } else if (evt.type === 'paste') {
+      const chars = Number(evt.chars) || 0;
+      if (chars > 0) {
+        telemetryRef.current.pasteCount += 1;
+        telemetryRef.current.pastedChars += chars;
+        if (chars > telemetryRef.current.largestPasteChars) {
+          telemetryRef.current.largestPasteChars = chars;
+        }
+      }
+    }
+  }, []);
 
   const {
     submitting,
@@ -98,18 +201,23 @@ function CodingWorkspaceContent({ id }) {
     retryPoll,
   } = useSubmissionPolling();
 
-  const fetchMySubmissions = useCallback(async () => {
+  useEffect(() => {
     if (!isAuthenticated) return;
-    setLoadingMySubmissions(true);
-    try {
-      const page = await getSubmissions({ problemId: id, mine: true, size: 15 });
-      setMySubmissions(page.content || []);
-    } catch {
-      // Ignore history fetch errors
-    } finally {
-      setLoadingMySubmissions(false);
-    }
-  }, [id, isAuthenticated]);
+    const controller = new AbortController();
+    getSubmissions({ problemId: id, mine: true, size: 15, signal: controller.signal })
+      .then((page) => {
+        if (!controller.signal.aborted) {
+          setMySubmissions(page.content || []);
+        }
+      })
+      .catch(() => {
+        // Ignore history fetch errors
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingMySubmissions(false);
+      });
+    return () => controller.abort();
+  }, [id, isAuthenticated, submission?.verdict]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -122,14 +230,18 @@ function CodingWorkspaceContent({ id }) {
         setUsingMockData(false);
         setCode((prev) => {
           const currentLang = languageRef.current;
+          let resolved = prev;
           try {
             const saved = window.localStorage.getItem(getDraftStorageKey(id, currentLang));
-            if (saved !== null) return saved;
+            if (saved !== null) resolved = saved;
+            else if (data?.starterCode?.[currentLang]) resolved = data.starterCode[currentLang];
           } catch {
-            // Ignore
+            if (data?.starterCode?.[currentLang]) resolved = data.starterCode[currentLang];
           }
-          return data?.starterCode?.[currentLang] || prev;
+          codeRef.current = resolved;
+          return resolved;
         });
+        setEditorSyncKey((k) => k + 1);
         if (data?.sampleTestCases?.[0]?.input) {
           setCustomInput((prev) => prev || data.sampleTestCases[0].input);
         }
@@ -165,17 +277,32 @@ function CodingWorkspaceContent({ id }) {
       });
 
     return () => controller.abort();
-  }, [id, reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, reloadTick]);
 
   useEffect(() => {
-    fetchMySubmissions();
-  }, [fetchMySubmissions]);
-
-  useEffect(() => {
-    if (submission && submission.verdict && submission.verdict !== 'PENDING') {
-      fetchMySubmissions();
-    }
-  }, [submission?.verdict, fetchMySubmissions]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!labId) return;
+    const controller = new AbortController();
+    getLabById(labId, { signal: controller.signal })
+      .then((lab) => {
+        if (controller.signal.aborted) return;
+        setLabContext(lab);
+        if (Array.isArray(lab?.allowedLanguages) && lab.allowedLanguages.length > 0) {
+          const currentLang = languageRef.current;
+          if (!lab.allowedLanguages.includes(currentLang)) {
+            const nextLang = lab.allowedLanguages[0];
+            const nextDraft = loadDraftCode(id, nextLang, problemRef.current);
+            setLanguage(nextLang);
+            codeRef.current = nextDraft;
+            setCode(nextDraft);
+            setEditorSyncKey((k) => k + 1);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore if unauthenticated or unavailable
+      });
+    return () => controller.abort();
+  }, [id, labId]);
 
   useEffect(() => {
     const handlePointerMove = (event) => {
@@ -222,19 +349,19 @@ function CodingWorkspaceContent({ id }) {
     setReloadTick((prev) => prev + 1);
   };
 
-  const handleCodeChange = (nextValue) => {
-    setCode(nextValue);
+  const handleCodeChange = useCallback((nextValue) => {
+    codeRef.current = nextValue;
     if (draftTimerRef.current !== null) {
       window.clearTimeout(draftTimerRef.current);
     }
     draftTimerRef.current = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(getDraftStorageKey(id, language), nextValue);
+        window.localStorage.setItem(getDraftStorageKey(id, languageRef.current), nextValue);
       } catch {
         // Ignore storage failures
       }
     }, 250);
-  };
+  }, [id]);
 
   const handleLanguageChange = (nextLang) => {
     if (draftTimerRef.current !== null) {
@@ -242,12 +369,15 @@ function CodingWorkspaceContent({ id }) {
       draftTimerRef.current = null;
     }
     try {
-      window.localStorage.setItem(getDraftStorageKey(id, language), code);
+      window.localStorage.setItem(getDraftStorageKey(id, language), codeRef.current);
     } catch {
       // Ignore
     }
+    const nextDraft = loadDraftCode(id, nextLang, problem);
     setLanguage(nextLang);
-    setCode(loadDraftCode(id, nextLang, problem));
+    codeRef.current = nextDraft;
+    setCode(nextDraft);
+    setEditorSyncKey((k) => k + 1);
   };
 
   const handleResetCode = () => {
@@ -256,7 +386,18 @@ function CodingWorkspaceContent({ id }) {
       draftTimerRef.current = null;
     }
     const starter = getStarterForProblem(problem, language);
+    codeRef.current = starter;
     setCode(starter);
+    setEditorSyncKey((k) => k + 1);
+    telemetryRef.current = {
+      startedAtMs: Date.now(),
+      keystrokeCount: 0,
+      pasteCount: 0,
+      pastedChars: 0,
+      largestPasteChars: 0,
+      tabBlurCount: 0,
+      lastBlurAtMs: 0,
+    };
     try {
       window.localStorage.setItem(getDraftStorageKey(id, language), starter);
     } catch {
@@ -271,7 +412,8 @@ function CodingWorkspaceContent({ id }) {
       navigate('/login');
       return;
     }
-    if (!code.trim()) {
+    const currentCode = codeRef.current;
+    if (!currentCode.trim()) {
       toast.error('Source code cannot be empty');
       return;
     }
@@ -285,7 +427,7 @@ function CodingWorkspaceContent({ id }) {
       const payload = {
         problemId: problem.id,
         language,
-        sourceCode: code,
+        sourceCode: currentCode,
         ...(stdinOverride !== null ? { customInput: stdinOverride } : {}),
       };
       const result = await runCode(payload);
@@ -305,32 +447,59 @@ function CodingWorkspaceContent({ id }) {
       navigate('/login');
       return;
     }
-    if (!code.trim()) {
+    const currentCode = codeRef.current;
+    if (!currentCode.trim()) {
       toast.error('Source code cannot be empty');
       return;
     }
 
     setBottomTab('verdict');
+    const t = telemetryRef.current;
+    const codingDurationMs = t.startedAtMs > 0 ? Math.max(0, Date.now() - t.startedAtMs) : 0;
     submitSolution({
       problemId: problem.id,
       studentName: user?.displayName,
       language,
-      sourceCode: code,
+      sourceCode: currentCode,
+      ...(labId ? { labId: Number(labId) } : {}),
+      telemetry: {
+        codingDurationMs,
+        keystrokeCount: t.keystrokeCount,
+        pasteCount: t.pasteCount,
+        pastedChars: t.pastedChars,
+        largestPasteChars: t.largestPasteChars,
+        tabBlurCount: t.tabBlurCount,
+      },
     });
   };
 
-  const handleLoadSubmissionCode = async (subSummary) => {
+  const submissionState = useMemo(
+    () => ({
+      submitting,
+      polling,
+      submission,
+      error: submissionError,
+      timedOut,
+      isMockResponse,
+      retryPoll,
+    }),
+    [submitting, polling, submission, submissionError, timedOut, isMockResponse, retryPoll]
+  );
+
+  const handleLoadSubmissionCode = useCallback(async (subSummary) => {
     try {
       const detail = await getSubmissionResult(subSummary.id);
       if (detail?.sourceCode) {
         setLanguage(detail.language);
+        codeRef.current = detail.sourceCode;
         setCode(detail.sourceCode);
+        setEditorSyncKey((k) => k + 1);
         toast.success(`Loaded submission #${subSummary.id} (${detail.language})`);
       }
     } catch (err) {
       toast.error(err?.message || 'Unable to load submission code');
     }
-  };
+  }, []);
 
   if (loading) {
     return (
@@ -396,8 +565,32 @@ function CodingWorkspaceContent({ id }) {
         </div>
       ) : null}
 
+      {labContext ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-accent/25 bg-accent-muted/35 px-4 py-1.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-text-primary">
+            <Clock className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+            <span className="font-semibold">{labContext.title}</span>
+            {labContext.courseCode ? (
+              <span className="rounded bg-card px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                {labContext.courseCode}
+              </span>
+            ) : null}
+            {labContext.hideVerdictsUntilEnd ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-warning/30 bg-warning-muted/50 px-2 py-0.5 text-[10px] font-medium text-warning">
+                <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                Exam Mode: Verdicts masked until lab ends
+              </span>
+            ) : null}
+          </div>
+          <LabCountdown endTime={labContext.endTime} />
+        </div>
+      ) : null}
+
       <WorkspaceToolbar
         problemId={problem.id}
+        backTo={labId ? `/labs/${labId}` : '/problems'}
+        backLabel={labId ? 'Back to Lab' : 'Problems'}
+        allowedLanguages={labContext?.allowedLanguages || null}
         language={language}
         onLanguageChange={handleLanguageChange}
         onResetCode={handleResetCode}
@@ -438,7 +631,7 @@ function CodingWorkspaceContent({ id }) {
         <section
           aria-label="Problem statement"
           style={{ width: `${leftWidthPercent}%` }}
-          className={`min-h-0 shrink-0 overflow-hidden border-r border-border-subtle bg-canvas max-lg:!w-full ${
+          className={`min-h-0 shrink-0 overflow-hidden border-r border-border-subtle bg-canvas max-lg:w-full! ${
             mobilePane === 'problem' ? 'block w-full' : 'hidden lg:block'
           }`}
         >
@@ -475,12 +668,14 @@ function CodingWorkspaceContent({ id }) {
             <MonacoCodeEditor
               language={langConfig.monacoLanguage}
               value={code}
+              syncKey={editorSyncKey}
               onChange={handleCodeChange}
               fontSize={editorSettings.fontSize}
               wordWrap={editorSettings.wordWrap}
               tabSize={editorSettings.tabSize}
               onRun={handleRunClick}
               onSubmit={handleSubmitClick}
+              onTelemetryEvent={handleTelemetryEvent}
             />
           </div>
 
@@ -502,15 +697,7 @@ function CodingWorkspaceContent({ id }) {
             isRunning={running}
             runResult={runResult}
             runError={runError}
-            submissionState={{
-              submitting,
-              polling,
-              submission,
-              error: submissionError,
-              timedOut,
-              isMockResponse,
-              retryPoll,
-            }}
+            submissionState={submissionState}
           />
         </section>
       </div>

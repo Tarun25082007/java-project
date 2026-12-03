@@ -1,5 +1,6 @@
 import { Eye } from 'lucide-react';
 import { getSimilarityLevel } from '../utils/similarity';
+import { IntegrityBadge } from './IntegrityBadge';
 import SimilarityBadge from './SimilarityBadge';
 
 export default function FlaggedPairsTable({
@@ -37,8 +38,31 @@ export default function FlaggedPairsTable({
                   <p className="font-mono text-text-secondary">
                     #{pair.submissionAId} ↔ #{pair.submissionBId}
                   </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {pair.telemetryA ? (
+                      <IntegrityBadge
+                        compact
+                        level={pair.telemetryA.integrityLevel}
+                        score={pair.telemetryA.integrityScore}
+                      />
+                    ) : null}
+                    {pair.telemetryB ? (
+                      <IntegrityBadge
+                        compact
+                        level={pair.telemetryB.integrityLevel}
+                        score={pair.telemetryB.integrityScore}
+                      />
+                    ) : null}
+                  </div>
                 </div>
-                <SimilarityBadge similarityPercent={pair.similarityPercent} />
+                <div className="flex flex-col items-end gap-1">
+                  <SimilarityBadge similarityPercent={pair.similarityPercent} />
+                  {pair.combinedRiskScore != null ? (
+                    <span className="font-mono text-[11px] font-semibold text-text-secondary tabular-nums">
+                      Risk: {pair.combinedRiskScore}%
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
               <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-surface">
@@ -82,6 +106,12 @@ export default function FlaggedPairsTable({
                 <th scope="col" className="px-5 py-3.5">
                   Similarity
                 </th>
+                <th scope="col" className="px-5 py-3.5">
+                  Behavior Risk
+                </th>
+                <th scope="col" className="px-5 py-3.5">
+                  Combined Risk
+                </th>
                 <th scope="col" className="px-5 py-3.5 text-right">
                   Action
                 </th>
@@ -122,6 +152,33 @@ export default function FlaggedPairsTable({
                           />
                         </div>
                       </div>
+                    </td>
+                    <td className="px-5 py-4">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {pair.telemetryA || pair.telemetryB ? (
+                          <>
+                            {pair.telemetryA ? (
+                              <IntegrityBadge
+                                compact
+                                level={pair.telemetryA.integrityLevel}
+                                score={pair.telemetryA.integrityScore}
+                              />
+                            ) : null}
+                            {pair.telemetryB ? (
+                              <IntegrityBadge
+                                compact
+                                level={pair.telemetryB.integrityLevel}
+                                score={pair.telemetryB.integrityScore}
+                              />
+                            ) : null}
+                          </>
+                        ) : (
+                          <span className="text-xs text-text-muted">—</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-5 py-4 font-mono text-xs font-semibold text-text-primary tabular-nums">
+                      {pair.combinedRiskScore != null ? `${pair.combinedRiskScore}%` : `${pair.similarityPercent}%`}
                     </td>
                     <td className="px-5 py-4 text-right">
                       <button

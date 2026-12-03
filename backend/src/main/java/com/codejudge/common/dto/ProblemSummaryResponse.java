@@ -11,6 +11,19 @@ public record ProblemSummaryResponse(
         List<String> tags,
         Double acceptanceRate,
         Long totalSubmissions,
-        String userStatus
+        String userStatus,
+        String problemType
 ) {
+    public ProblemSummaryResponse(
+            Long id,
+            String title,
+            String difficulty,
+            Integer timeLimitMs,
+            Integer memoryLimitMb,
+            List<String> tags,
+            Double acceptanceRate,
+            Long totalSubmissions,
+            String userStatus) {
+        this(id, title, difficulty, timeLimitMs, memoryLimitMb, tags, acceptanceRate, totalSubmissions, userStatus, "STANDARD");
+    }
 }

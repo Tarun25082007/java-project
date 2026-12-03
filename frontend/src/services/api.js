@@ -7,6 +7,7 @@ export const IS_DEMO_MODE = import.meta.env?.VITE_DEMO_MODE === 'true';
 const ALLOWED_LANGUAGES = new Set(['JAVA', 'C', 'PYTHON']);
 const ALLOWED_VERDICTS = new Set([
   'PENDING',
+  'SUBMITTED',
   'ACCEPTED',
   'WRONG_ANSWER',
   'COMPILATION_ERROR',
@@ -188,6 +189,7 @@ async function requestJson(path, options = {}, retried = false) {
           true
         );
       }
+      authHooks.onAuthFailure?.();
     } catch {
       authHooks.onAuthFailure?.();
     }
@@ -265,13 +267,21 @@ export async function createProblem(payload, { signal } = {}) {
   return requestJson('/api/problems', { method: 'POST', body: payload, signal });
 }
 
-export async function updateProblem(id, payload, { signal } = {}) {
+function requirePositiveId(id, label = 'ID') {
   const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    throw new ApiError(`Invalid ${label}.`, { status: 400 });
+  }
+  return numericId;
+}
+
+export async function updateProblem(id, payload, { signal } = {}) {
+  const numericId = requirePositiveId(id, 'problem ID');
   return requestJson(`/api/problems/${numericId}`, { method: 'PUT', body: payload, signal });
 }
 
 export async function deleteProblem(id, { signal } = {}) {
-  const numericId = Number(id);
+  const numericId = requirePositiveId(id, 'problem ID');
   return requestJson(`/api/problems/${numericId}`, { method: 'DELETE', signal });
 }
 
@@ -312,6 +322,10 @@ export async function createSubmission(submissionRequest, { signal } = {}) {
     language,
     sourceCode,
     ...(studentName ? { studentName } : {}),
+    ...(submissionRequest.labId ? { labId: Number(submissionRequest.labId) } : {}),
+    ...(isPlainObject(submissionRequest.telemetry)
+      ? { telemetry: submissionRequest.telemetry }
+      : {}),
   };
 
   const data = await requestJson('/api/submissions', {
@@ -444,19 +458,83 @@ export async function getPlagiarismReport(problemId, { crossLanguage = false, si
 }
 
 export async function getPlagiarismComparison(problemId, submissionAId, submissionBId, { signal } = {}) {
+  const pid = requirePositiveId(problemId, 'problem ID');
+  const aId = requirePositiveId(submissionAId, 'submissionAId');
+  const bId = requirePositiveId(submissionBId, 'submissionBId');
   const params = new URLSearchParams({
-    submissionAId: String(submissionAId),
-    submissionBId: String(submissionBId),
+    submissionAId: String(aId),
+    submissionBId: String(bId),
   });
-  return requestJson(`/api/problems/${problemId}/plagiarism/compare?${params.toString()}`, { signal });
+  return requestJson(`/api/problems/${pid}/plagiarism/compare?${params.toString()}`, { signal });
+}
+
+export async function getPlagiarismClusters(
+  problemId,
+  { threshold = 75, crossLanguage = false, signal } = {}
+) {
+  const numericId = requirePositiveId(problemId, 'problem ID for plagiarism clusters');
+  const params = new URLSearchParams({
+    threshold: String(threshold),
+    crossLanguage: String(Boolean(crossLanguage)),
+  });
+  return requestJson(`/api/problems/${numericId}/plagiarism/clusters?${params.toString()}`, { signal });
+}
+
+export async function getPlagiarismPairTimelines(problemId, submissionAId, submissionBId, { signal } = {}) {
+  const pid = requirePositiveId(problemId, 'problem ID');
+  const aId = requirePositiveId(submissionAId, 'submissionAId');
+  const bId = requirePositiveId(submissionBId, 'submissionBId');
+  const params = new URLSearchParams({
+    submissionAId: String(aId),
+    submissionBId: String(bId),
+  });
+  return requestJson(`/api/problems/${pid}/plagiarism/timelines?${params.toString()}`, { signal });
 }
 
 export async function updatePlagiarismReview(problemId, payload, { signal } = {}) {
-  return requestJson(`/api/problems/${problemId}/plagiarism/review`, {
+  const pid = requirePositiveId(problemId, 'problem ID');
+  return requestJson(`/api/problems/${pid}/plagiarism/review`, {
     method: 'PUT',
     body: payload,
     signal,
   });
+}
+
+export async function getLabs({ signal } = {}) {
+  return requestJson('/api/labs', { signal });
+}
+
+export async function getLabById(id, { signal } = {}) {
+  const numericId = requirePositiveId(id, 'lab ID');
+  return requestJson(`/api/labs/${numericId}`, { signal });
+}
+
+export async function joinLab(id, accessCode = '', { signal } = {}) {
+  const numericId = requirePositiveId(id, 'lab ID');
+  return requestJson(`/api/labs/${numericId}/join`, {
+    method: 'POST',
+    body: { accessCode },
+    signal,
+  });
+}
+
+export async function createLab(payload, { signal } = {}) {
+  return requestJson('/api/labs', { method: 'POST', body: payload, signal });
+}
+
+export async function updateLab(id, payload, { signal } = {}) {
+  const numericId = requirePositiveId(id, 'lab ID');
+  return requestJson(`/api/labs/${numericId}`, { method: 'PUT', body: payload, signal });
+}
+
+export async function deleteLab(id, { signal } = {}) {
+  const numericId = requirePositiveId(id, 'lab ID');
+  return requestJson(`/api/labs/${numericId}`, { method: 'DELETE', signal });
+}
+
+export async function getLabTriage(id, { signal } = {}) {
+  const numericId = requirePositiveId(id, 'lab ID');
+  return requestJson(`/api/labs/${numericId}/triage`, { signal });
 }
 
 export { API_BASE_URL };

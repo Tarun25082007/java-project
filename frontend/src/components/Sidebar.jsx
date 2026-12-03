@@ -2,6 +2,7 @@ import {
   Code2,
   FileCode2,
   FilePlus2,
+  FlaskConical,
   GitCompareArrows,
   History,
   ListChecks,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextStore';
 
 function getWorkspaceNavTarget() {
   try {
@@ -31,6 +32,7 @@ function SidebarNavContent({ onNavigate }) {
 
   const coreNav = [
     { to: '/problems', label: 'Problems', icon: ListChecks },
+    { to: '/labs', label: 'Coding Labs', icon: FlaskConical, matchPrefix: '/labs' },
     { to: getWorkspaceNavTarget(), label: 'Coding Workspace', icon: Code2, matchPrefix: '/workspace' },
     { to: '/submissions', label: 'Submissions', icon: History },
     { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
