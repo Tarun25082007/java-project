@@ -17,7 +17,25 @@ if not exist "frontend\node_modules" (
 )
 
 echo [2/3] Starting Backend (Spring Boot on port 8080)...
-start "CodeJudge Backend" cmd /k "cd /d "%~dp0backend" && mvn spring-boot:run"
+set "MVN_CMD=mvn"
+where mvn >nul 2>&1
+if errorlevel 1 (
+    for /d %%D in ("C:\Program Files\JetBrains\IntelliJ IDEA*") do (
+        if exist "%%~D\plugins\maven\lib\maven3\bin\mvn.cmd" (
+            set "MVN_CMD=%%~D\plugins\maven\lib\maven3\bin\mvn.cmd"
+        )
+    )
+)
+
+if not defined JAVA_HOME (
+    for /d %%D in ("C:\Program Files\JetBrains\IntelliJ IDEA*") do (
+        if exist "%%~D\jbr\bin\java.exe" (
+            set "JAVA_HOME=%%~D\jbr"
+        )
+    )
+)
+
+start "CodeJudge Backend" cmd /k "cd /d "%~dp0backend" && "%MVN_CMD%" spring-boot:run"
 
 echo [3/3] Starting Frontend (Vite on port 5173)...
 start "CodeJudge Frontend" cmd /k "cd /d "%~dp0frontend" && npm run dev"

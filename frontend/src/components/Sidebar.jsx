@@ -46,7 +46,7 @@ function SidebarNavContent({ onNavigate }) {
     const Icon = item.icon;
     return (
       <NavLink
-        key={item.to}
+        key={item.label}
         to={item.to}
         end={item.end}
         onClick={onNavigate}

@@ -124,8 +124,10 @@ export function useSubmissionPolling() {
               setPolling(false);
               setTimedOut(false);
               saveSessionSubmission(result);
-              sseCloseRef.current?.();
-              sseCloseRef.current = null;
+              setTimeout(() => {
+                sseCloseRef.current?.();
+                sseCloseRef.current = null;
+              }, 500);
             }
           },
           onError: () => {

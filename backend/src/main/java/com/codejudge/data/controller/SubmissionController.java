@@ -22,6 +22,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api/submissions")
@@ -85,7 +87,9 @@ public class SubmissionController {
         try {
             emitter.send(SseEmitter.event().name("VERDICT_UPDATE").data(current));
             if (!"PENDING".equals(current.verdict())) {
-                emitter.complete();
+                CompletableFuture.runAsync(
+                        emitter::complete,
+                        CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS));
             }
         } catch (IOException | IllegalStateException ex) {
             emitter.completeWithError(ex);

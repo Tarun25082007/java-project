@@ -149,7 +149,7 @@ async function tryRefreshAccessToken() {
 }
 
 async function requestJson(path, options = {}, retried = false) {
-  const { headers = {}, body, signal, method = 'GET', skipAuthRefresh = false } = options;
+  const { headers = {}, body, signal, method = 'GET', skipAuthRefresh = false, keepalive = false } = options;
   const url = `${API_BASE_URL}${path}`;
   const token = authHooks.getAccessToken?.();
 
@@ -158,6 +158,7 @@ async function requestJson(path, options = {}, retried = false) {
     response = await fetch(url, {
       method,
       signal,
+      keepalive,
       credentials: 'include',
       headers: {
         Accept: 'application/json',
@@ -226,7 +227,7 @@ export const authApi = {
   refresh: () =>
     requestJson('/api/auth/refresh', { method: 'POST', skipAuthRefresh: true }),
   logout: () =>
-    requestJson('/api/auth/logout', { method: 'POST', skipAuthRefresh: true }),
+    requestJson('/api/auth/logout', { method: 'POST', skipAuthRefresh: true, keepalive: true }),
   me: () => requestJson('/api/auth/me'),
 };
 

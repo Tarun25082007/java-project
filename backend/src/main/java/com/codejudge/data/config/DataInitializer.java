@@ -3,11 +3,17 @@ package com.codejudge.data.config;
 import com.codejudge.data.model.Problem;
 import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
+
+import java.io.InputStream;
+import java.util.List;
 
 @Component
 @Profile("dev")
@@ -16,19 +22,23 @@ public class DataInitializer implements CommandLineRunner {
     private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
 
     private final ProblemRepository problemRepository;
+    private final ObjectMapper objectMapper;
 
-    public DataInitializer(ProblemRepository problemRepository) {
+    public DataInitializer(ProblemRepository problemRepository, ObjectMapper objectMapper) {
         this.problemRepository = problemRepository;
+        this.objectMapper = objectMapper;
     }
 
     @Override
     public void run(String... args) {
-        if (problemRepository.count() > 0) {
-            log.info("Database already initialized with {} problem(s)", problemRepository.count());
-            return;
+        if (problemRepository.count() == 0) {
+            seedStarterProblems();
         }
+        seedDsaCatalog();
+    }
 
-        log.info("Initializing sample problems for CodeJudge...");
+    private void seedStarterProblems() {
+        log.info("Initializing starter problems for CodeJudge...");
 
         Problem problem1 = Problem.builder()
                 .title("Target Sum Indices")
@@ -73,7 +83,62 @@ public class DataInitializer implements CommandLineRunner {
                 .build());
 
         problemRepository.save(problem2);
-
-        log.info("Initialized default problems successfully.");
     }
+
+    private void seedDsaCatalog() {
+        ClassPathResource resource = new ClassPathResource("seed/dsa-problems.json");
+        if (!resource.exists()) {
+            log.warn("DSA seed catalog not found at classpath:seed/dsa-problems.json");
+            return;
+        }
+        try (InputStream is = resource.getInputStream()) {
+            List<SeedProblem> catalog = objectMapper.readValue(is, new TypeReference<>() {});
+            int added = 0;
+            for (SeedProblem sp : catalog) {
+                if (problemRepository.existsByTitle(sp.title())) {
+                    continue;
+                }
+                Problem problem = Problem.builder()
+                        .title(sp.title())
+                        .description(sp.description())
+                        .difficulty(sp.difficulty())
+                        .timeLimitMs(sp.timeLimitMs())
+                        .memoryLimitMb(sp.memoryLimitMb())
+                        .tags(sp.tags())
+                        .constraints(sp.constraints())
+                        .starterCodeJson(sp.starterCodeJson())
+                        .build();
+                if (sp.testCases() != null) {
+                    for (SeedTestCase tc : sp.testCases()) {
+                        problem.addTestCase(TestCase.builder()
+                                .input(tc.input())
+                                .expectedOutput(tc.expectedOutput())
+                                .sample(tc.sample())
+                                .build());
+                    }
+                }
+                problemRepository.save(problem);
+                added++;
+            }
+            if (added > 0) {
+                log.info("Seeded {} new DSA problem(s) from catalog (total: {})", added, problemRepository.count());
+            }
+        } catch (Exception ex) {
+            log.error("Failed to seed DSA problem catalog", ex);
+        }
+    }
+
+    private record SeedProblem(
+            String title,
+            String description,
+            String difficulty,
+            Integer timeLimitMs,
+            Integer memoryLimitMb,
+            String tags,
+            String constraints,
+            String starterCodeJson,
+            List<SeedTestCase> testCases
+    ) {}
+
+    private record SeedTestCase(String input, String expectedOutput, boolean sample) {}
 }

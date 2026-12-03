@@ -2,19 +2,22 @@ import { LogIn, LogOut, Menu, ShieldCheck, User, UserPlus } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ROLES, useAuth } from '../context/AuthContext';
 
-function getPageTitle(pathname) {
+function getPageTitle(pathname, { isInstructor = false, loading = false } = {}) {
   if (pathname.startsWith('/workspace')) return 'Coding Workspace';
   if (pathname.startsWith('/submissions')) return 'Submissions';
   if (pathname.startsWith('/leaderboard')) return 'Leaderboard';
-  if (pathname.startsWith('/instructor/problems')) return 'Problem Studio';
-  if (pathname.startsWith('/instructor/plagiarism')) return 'Plagiarism Detection';
-  if (pathname.startsWith('/instructor')) return 'Instructor Hub';
+  if (pathname.startsWith('/instructor')) {
+    if (loading || !isInstructor) return 'CodeJudge';
+    if (pathname.startsWith('/instructor/problems')) return 'Problem Studio';
+    if (pathname.startsWith('/instructor/plagiarism')) return 'Plagiarism Detection';
+    return 'Instructor Hub';
+  }
   if (pathname.startsWith('/problems')) return 'Problems';
   return 'CodeJudge';
 }
 
 export default function Navbar({ onOpenMenu }) {
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated, isInstructor, loading, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -37,7 +40,7 @@ export default function Navbar({ onOpenMenu }) {
 
         <div className="min-w-0">
           <h1 className="truncate text-sm font-semibold text-text-primary sm:text-base">
-            {getPageTitle(location.pathname)}
+            {getPageTitle(location.pathname, { isInstructor, loading })}
           </h1>
         </div>
       </div>
