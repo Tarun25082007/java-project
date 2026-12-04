@@ -23,6 +23,7 @@ export default function Problems() {
   const [selectedDifficulty, setSelectedDifficulty] = useState('ALL');
   const [selectedType, setSelectedType] = useState('ALL');
   const [selectedTag, setSelectedTag] = useState('ALL');
+  const [showAllTags, setShowAllTags] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [sortBy, setSortBy] = useState('id');
 
@@ -308,11 +309,15 @@ export default function Problems() {
 
         {allTags.length > 1 ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            {allTags.map((tag) => (
+            {(showAllTags
+              ? allTags
+              : allTags.filter((tag, idx) => idx < 10 || tag === selectedTag)
+            ).map((tag) => (
               <button
                 key={tag}
                 type="button"
                 onClick={() => setSelectedTag(tag)}
+                aria-pressed={selectedTag === tag}
                 className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                   selectedTag === tag
                     ? 'border-accent bg-accent-muted text-accent'
@@ -322,6 +327,15 @@ export default function Problems() {
                 {tag === 'ALL' ? 'All Tags' : tag}
               </button>
             ))}
+            {allTags.length > 10 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllTags((prev) => !prev)}
+                className="rounded-full border border-dashed border-border-strong px-2.5 py-0.5 text-[11px] font-medium text-accent transition-colors hover:bg-card-hover"
+              >
+                {showAllTags ? 'Show fewer' : `+${allTags.length - 10} more tags`}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
