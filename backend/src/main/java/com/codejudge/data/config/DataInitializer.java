@@ -542,10 +542,7 @@ public class DataInitializer implements CommandLineRunner {
             Map<String, String> harnessCode,
             List<SeedTestCase> testCases) throws Exception {
         if (problemRepository.existsByTitle(title)) {
-            return problemRepository.findAll().stream()
-                    .filter(p -> title.equals(p.getTitle()))
-                    .findFirst()
-                    .orElse(null);
+            return problemRepository.findByTitle(title).orElse(null);
         }
         Problem problem = Problem.builder()
                 .title(title)

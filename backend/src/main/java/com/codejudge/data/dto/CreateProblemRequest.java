@@ -1,5 +1,6 @@
 package com.codejudge.data.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +14,7 @@ public record CreateProblemRequest(
         @Size(max = 32) List<String> tags,
         @Size(max = 16384) String constraints,
         Map<String, String> starterCode,
-        @Size(max = 200) List<CreateTestCaseRequest> testCases,
+        @Valid @Size(max = 200) List<CreateTestCaseRequest> testCases,
         @Size(max = 32) String problemType,
         Map<String, String> harnessCode
 ) {

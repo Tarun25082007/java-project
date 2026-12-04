@@ -43,7 +43,12 @@ public final class CodeSecurityScanner {
             Pattern.compile("\\bInitialContext\\b"),
             Pattern.compile("\\bUnsafe\\b"),
             Pattern.compile("\\bURLClassLoader\\b"),
-            Pattern.compile("\\bjavax\\s*\\.\\s*script\\b")
+            Pattern.compile("\\bjavax\\s*\\.\\s*script\\b"),
+            Pattern.compile("\\b(?:PrintWriter|PrintStream|Formatter)\\b"),
+            Pattern.compile("\\bsun\\s*\\.\\s*misc\\b"),
+            Pattern.compile("\\bjdk\\s*\\.\\s*internal\\b"),
+            Pattern.compile("\\bjavax\\s*\\.\\s*naming\\b"),
+            Pattern.compile("\\bjava\\s*\\.\\s*rmi\\b")
     );
 
     private static final List<Pattern> C_BLOCKED_PATTERNS = List.of(
@@ -70,7 +75,7 @@ public final class CodeSecurityScanner {
             Pattern.compile("#\\s*include\\s*<\\s*[/\\\\.]"),
             Pattern.compile("<\\s*unistd\\.h\\s*>"),
             Pattern.compile("<\\s*fcntl\\.h\\s*>"),
-            Pattern.compile("\\b(?:open|openat|unlink|chmod|kill|socket)\\s*\\(")
+            Pattern.compile("\\b(?:open|openat|unlink|chmod|kill|socket|freopen|tmpfile|creat|symlink|link|chdir)\\s*\\(")
     );
 
     private static final List<Pattern> PYTHON_BLOCKED_PATTERNS = List.of(
@@ -107,7 +112,13 @@ public final class CodeSecurityScanner {
             Pattern.compile("\\burllib\\b"),
             Pattern.compile("\\bshutil\\b"),
             Pattern.compile("\\bpathlib\\b"),
-            Pattern.compile("\\bctypes\\b")
+            Pattern.compile("\\bctypes\\b"),
+            Pattern.compile("\\b_io\\b"),
+            Pattern.compile("\\bio\\s*\\.\\s*open\\b"),
+            Pattern.compile("\\bimport\\s+gc\\b"),
+            Pattern.compile("\\bfrom\\s+gc\\s+import\\b"),
+            Pattern.compile("\\bimport\\s+fcntl\\b"),
+            Pattern.compile("\\bimport\\s+signal\\b")
     );
 
     private CodeSecurityScanner() {

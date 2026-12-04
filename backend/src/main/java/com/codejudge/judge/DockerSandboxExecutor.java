@@ -23,8 +23,20 @@ public class DockerSandboxExecutor implements SandboxExecutor {
 
     @Override
     public ProcessBuilder buildProcess(Path workDir, List<String> command, int memoryLimitMb, String executionId) {
-        ensureWorldWritableWorkDir(workDir);
-        int safeMemoryMb = Math.max(64, memoryLimitMb);
+        return buildProcess(workDir, command, memoryLimitMb, executionId, false);
+    }
+
+    @Override
+    public ProcessBuilder buildProcess(
+            Path workDir, List<String> command, int memoryLimitMb, String executionId, boolean readOnlyWorkspace) {
+        if (readOnlyWorkspace) {
+            ensureWorldReadableWorkDir(workDir);
+        } else {
+            ensureWorldWritableWorkDir(workDir);
+        }
+        boolean isJvm = command != null && !command.isEmpty()
+                && (command.get(0).endsWith("java") || command.get(0).endsWith("javac"));
+        int safeMemoryMb = isJvm ? Math.max(128, memoryLimitMb + 128) : Math.max(64, memoryLimitMb);
         List<String> dockerCmd = new ArrayList<>();
         dockerCmd.add("docker");
         dockerCmd.add("run");
@@ -46,7 +58,7 @@ public class DockerSandboxExecutor implements SandboxExecutor {
         dockerCmd.add("--security-opt=no-new-privileges");
         dockerCmd.add("--user=65534:65534");
         dockerCmd.add("-v");
-        dockerCmd.add(workDir.toAbsolutePath() + ":/workspace:rw");
+        dockerCmd.add(workDir.toAbsolutePath() + (readOnlyWorkspace ? ":/workspace:ro" : ":/workspace:rw"));
         dockerCmd.add("-w");
         dockerCmd.add("/workspace");
         dockerCmd.add(image);
@@ -94,6 +106,26 @@ public class DockerSandboxExecutor implements SandboxExecutor {
         }
         try {
             Files.setPosixFilePermissions(workDir, PosixFilePermissions.fromString("rwxrwxrwx"));
+        } catch (UnsupportedOperationException | IOException ignored) {
+            // Non-POSIX filesystems (e.g., Windows) do not support POSIX permissions.
+        }
+    }
+
+    private void ensureWorldReadableWorkDir(Path workDir) {
+        if (workDir == null || !Files.exists(workDir)) {
+            return;
+        }
+        try (var stream = Files.list(workDir)) {
+            Files.setPosixFilePermissions(workDir, PosixFilePermissions.fromString("rwxr-xr-x"));
+            stream.forEach(p -> {
+                try {
+                    if (Files.isRegularFile(p)) {
+                        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString(
+                                Files.isExecutable(p) ? "rwxr-xr-x" : "rw-r--r--"));
+                    }
+                } catch (UnsupportedOperationException | IOException ignored) {
+                }
+            });
         } catch (UnsupportedOperationException | IOException ignored) {
             // Non-POSIX filesystems (e.g., Windows) do not support POSIX permissions.
         }

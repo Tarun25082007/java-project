@@ -1,5 +1,6 @@
 package com.codejudge.data.service;
 
+import com.codejudge.auth.User;
 import com.codejudge.common.dto.AdminProblemDetailResponse;
 import com.codejudge.common.dto.AdminProblemDetailResponse.AdminTestCaseResponse;
 import com.codejudge.common.dto.AnalyticsOverviewResponse;
@@ -16,7 +17,11 @@ import com.codejudge.data.model.TestCase;
 import com.codejudge.data.repository.ProblemRepository;
 import com.codejudge.data.repository.SubmissionRepository;
 import com.codejudge.judge.JudgeMetrics;
+import com.codejudge.labs.Lab;
+import com.codejudge.labs.LabEnrollmentRepository;
+import com.codejudge.labs.LabProblem;
 import com.codejudge.labs.LabProblemRepository;
+import com.codejudge.labs.LabRepository;
 import com.codejudge.plagiarism.PlagiarismReviewRepository;
 import com.codejudge.plagiarism.PlagiarismService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -25,11 +30,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
@@ -44,19 +51,23 @@ public class ProblemService {
     private static final Set<String> VALID_PROBLEM_TYPES = Set.of("STANDARD", "DEBUGGING", "PARTIAL");
     private static final ObjectMapper DEFAULT_OBJECT_MAPPER = new ObjectMapper();
 
+    private static final int MAX_CODE_MAP_ENTRY_BYTES = 65_536;
+
     private final ProblemRepository problemRepository;
     private final SubmissionRepository submissionRepository;
     private final PlagiarismReviewRepository plagiarismReviewRepository;
     private final PlagiarismService plagiarismService;
     private final LabProblemRepository labProblemRepository;
+    private final LabRepository labRepository;
+    private final LabEnrollmentRepository labEnrollmentRepository;
     private final ObjectMapper objectMapper;
 
     public ProblemService(ProblemRepository problemRepository) {
-        this(problemRepository, null, null, null, null, DEFAULT_OBJECT_MAPPER);
+        this(problemRepository, null, null, null, null, null, null, DEFAULT_OBJECT_MAPPER);
     }
 
     public ProblemService(ProblemRepository problemRepository, SubmissionRepository submissionRepository) {
-        this(problemRepository, submissionRepository, null, null, null, DEFAULT_OBJECT_MAPPER);
+        this(problemRepository, submissionRepository, null, null, null, null, null, DEFAULT_OBJECT_MAPPER);
     }
 
     public ProblemService(
@@ -65,7 +76,18 @@ public class ProblemService {
             PlagiarismReviewRepository plagiarismReviewRepository,
             PlagiarismService plagiarismService) {
         this(problemRepository, submissionRepository, plagiarismReviewRepository, plagiarismService,
-                null, DEFAULT_OBJECT_MAPPER);
+                null, null, null, DEFAULT_OBJECT_MAPPER);
+    }
+
+    public ProblemService(
+            ProblemRepository problemRepository,
+            SubmissionRepository submissionRepository,
+            PlagiarismReviewRepository plagiarismReviewRepository,
+            PlagiarismService plagiarismService,
+            LabProblemRepository labProblemRepository,
+            ObjectMapper objectMapper) {
+        this(problemRepository, submissionRepository, plagiarismReviewRepository, plagiarismService,
+                labProblemRepository, null, null, objectMapper);
     }
 
     @Autowired
@@ -75,18 +97,22 @@ public class ProblemService {
             PlagiarismReviewRepository plagiarismReviewRepository,
             PlagiarismService plagiarismService,
             LabProblemRepository labProblemRepository,
+            LabRepository labRepository,
+            LabEnrollmentRepository labEnrollmentRepository,
             ObjectMapper objectMapper) {
         this.problemRepository = problemRepository;
         this.submissionRepository = submissionRepository;
         this.plagiarismReviewRepository = plagiarismReviewRepository;
         this.plagiarismService = plagiarismService;
         this.labProblemRepository = labProblemRepository;
+        this.labRepository = labRepository;
+        this.labEnrollmentRepository = labEnrollmentRepository;
         this.objectMapper = objectMapper != null ? objectMapper : DEFAULT_OBJECT_MAPPER;
     }
 
     @Transactional(readOnly = true)
     public List<ProblemSummaryResponse> getAllProblems() {
-        return getAllProblems(null, null, null, null);
+        return getAllProblems((User) null, null, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -95,9 +121,31 @@ public class ProblemService {
             String search,
             String difficulty,
             String tag) {
-        Map<Long, long[]> statsMap = loadProblemStatsMap();
+        return getAllProblemsInternal(currentUserId, false, search, difficulty, tag);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProblemSummaryResponse> getAllProblems(
+            User currentUser,
+            String search,
+            String difficulty,
+            String tag) {
+        Long userId = currentUser != null ? currentUser.getId() : null;
+        boolean isInstructor = currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
+        return getAllProblemsInternal(userId, isInstructor, search, difficulty, tag);
+    }
+
+    private List<ProblemSummaryResponse> getAllProblemsInternal(
+            Long currentUserId,
+            boolean isInstructor,
+            String search,
+            String difficulty,
+            String tag) {
+        LocalDateTime now = LocalDateTime.now();
+        Set<Long> lockedProblemIds = resolveLockedProblemIds(currentUserId, isInstructor, now);
+        Map<Long, long[]> statsMap = loadPublicProblemStatsMap(now);
         Set<Long> solvedIds = (currentUserId != null && submissionRepository != null)
-                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId, LocalDateTime.now()))
+                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId, now))
                 : Set.of();
         Set<Long> attemptedIds = (currentUserId != null && submissionRepository != null)
                 ? Set.copyOf(submissionRepository.findAttemptedProblemIdsByUserId(currentUserId))
@@ -112,6 +160,7 @@ public class ProblemService {
                 : null;
 
         return problemRepository.findAll().stream()
+                .filter(p -> !lockedProblemIds.contains(p.getId()))
                 .filter(p -> searchLower == null || p.getTitle().toLowerCase().contains(searchLower)
                         || (p.getTags() != null && p.getTags().toLowerCase().contains(searchLower)))
                 .filter(p -> diffUpper == null || diffUpper.equalsIgnoreCase(p.getDifficulty()))
@@ -123,21 +172,64 @@ public class ProblemService {
 
     @Transactional(readOnly = true)
     public ProblemDetailResponse getProblemById(Long id) {
-        return getProblemById(id, null);
+        return getProblemById(id, (User) null);
     }
 
     @Transactional(readOnly = true)
     public ProblemDetailResponse getProblemById(Long id, Long currentUserId) {
+        return getProblemByIdInternal(id, currentUserId, false);
+    }
+
+    @Transactional(readOnly = true)
+    public ProblemDetailResponse getProblemById(Long id, User currentUser) {
+        Long userId = currentUser != null ? currentUser.getId() : null;
+        boolean isInstructor = currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
+        return getProblemByIdInternal(id, userId, isInstructor);
+    }
+
+    private ProblemDetailResponse getProblemByIdInternal(Long id, Long currentUserId, boolean isInstructor) {
+        LocalDateTime now = LocalDateTime.now();
+        if (resolveLockedProblemIds(currentUserId, isInstructor, now).contains(id)) {
+            throw new AccessDeniedException("This problem is currently locked to a lab");
+        }
         Problem problem = problemRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + id));
-        Map<Long, long[]> statsMap = loadProblemStatsMap();
+        Map<Long, long[]> statsMap = loadPublicProblemStatsMap(id, now);
         Set<Long> solvedIds = (currentUserId != null && submissionRepository != null)
-                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId, LocalDateTime.now()))
+                ? Set.copyOf(submissionRepository.findSolvedProblemIdsByUserId(currentUserId, now))
                 : Set.of();
         Set<Long> attemptedIds = (currentUserId != null && submissionRepository != null)
                 ? Set.copyOf(submissionRepository.findAttemptedProblemIdsByUserId(currentUserId))
                 : Set.of();
         return toDetailResponse(problem, statsMap, solvedIds, attemptedIds);
+    }
+
+    private Set<Long> resolveLockedProblemIds(Long currentUserId, boolean isInstructor, LocalDateTime now) {
+        if (labRepository == null || isInstructor) {
+            return Set.of();
+        }
+        List<Lab> gatedOrUpcoming = labRepository.findGatedUpcomingOrActiveLabs(now);
+        if (gatedOrUpcoming == null || gatedOrUpcoming.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> enrolledLabIds = (currentUserId != null && labEnrollmentRepository != null)
+                ? labEnrollmentRepository.findByUserId(currentUserId).stream()
+                        .map(e -> e.getLab().getId())
+                        .collect(Collectors.toSet())
+                : Set.of();
+        Set<Long> locked = new HashSet<>();
+        for (Lab lab : gatedOrUpcoming) {
+            boolean isUpcoming = now.isBefore(lab.getStartTime());
+            boolean isUnlockedForStudent = !isUpcoming && enrolledLabIds.contains(lab.getId());
+            if (!isUnlockedForStudent && lab.getProblems() != null) {
+                for (LabProblem lp : lab.getProblems()) {
+                    if (lp.getProblem() != null && lp.getProblem().getId() != null) {
+                        locked.add(lp.getProblem().getId());
+                    }
+                }
+            }
+        }
+        return locked;
     }
 
     @Transactional(readOnly = true)
@@ -286,7 +378,8 @@ public class ProblemService {
             plagiarismReviewRepository.deleteByProblemId(id);
         }
         if (submissionRepository != null) {
-            submissionRepository.deleteByProblemId(id);
+            submissionRepository.deleteTestCaseResultsByProblemId(id);
+            submissionRepository.bulkDeleteByProblemId(id);
         }
         evictPlagiarismCacheAfterCommit(id);
         problemRepository.deleteById(id);
@@ -361,8 +454,29 @@ public class ProblemService {
         if (submissionRepository == null) {
             return Map.of();
         }
+        return toStatsMap(submissionRepository.aggregateStatsByProblem());
+    }
+
+    private Map<Long, long[]> loadPublicProblemStatsMap(LocalDateTime now) {
+        if (submissionRepository == null) {
+            return Map.of();
+        }
+        return toStatsMap(submissionRepository.aggregateStatsByProblem(now));
+    }
+
+    private Map<Long, long[]> loadPublicProblemStatsMap(Long problemId, LocalDateTime now) {
+        if (submissionRepository == null) {
+            return Map.of();
+        }
+        return toStatsMap(submissionRepository.aggregateStatsByProblemId(problemId, now));
+    }
+
+    private Map<Long, long[]> toStatsMap(List<Object[]> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return Map.of();
+        }
         Map<Long, long[]> map = new HashMap<>();
-        for (Object[] row : submissionRepository.aggregateStatsByProblem()) {
+        for (Object[] row : rows) {
             Long problemId = ((Number) row[0]).longValue();
             long total = row[1] != null ? ((Number) row[1]).longValue() : 0L;
             long accepted = row[2] != null ? ((Number) row[2]).longValue() : 0L;
@@ -397,14 +511,30 @@ public class ProblemService {
         if (request.timeLimitMs() != null && (request.timeLimitMs() < 100 || request.timeLimitMs() > 15000)) {
             throw new BadRequestException("Time limit must be between 100 and 15000 ms");
         }
-        if (request.memoryLimitMb() != null && (request.memoryLimitMb() < 16 || request.memoryLimitMb() > 1024)) {
-            throw new BadRequestException("Memory limit must be between 16 and 1024 MB");
+        if (request.memoryLimitMb() != null && (request.memoryLimitMb() < 32 || request.memoryLimitMb() > 1024)) {
+            throw new BadRequestException("Memory limit must be between 32 and 1024 MB");
         }
+        validateCodeMapSizes("starterCode", request.starterCode());
+        validateCodeMapSizes("harnessCode", request.harnessCode());
         long validTestCases = request.testCases() == null ? 0 : request.testCases().stream()
                 .filter(tc -> tc != null && tc.input() != null && tc.expectedOutput() != null)
                 .count();
         if (validTestCases == 0) {
             throw new BadRequestException("At least one valid test case is required");
+        }
+    }
+
+    private void validateCodeMapSizes(String fieldName, Map<String, String> codeMap) {
+        if (codeMap == null || codeMap.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, String> entry : codeMap.entrySet()) {
+            String value = entry.getValue();
+            if (value != null && value.getBytes(StandardCharsets.UTF_8).length > MAX_CODE_MAP_ENTRY_BYTES) {
+                throw new BadRequestException(
+                        fieldName + " entry for " + entry.getKey() + " exceeds maximum allowed size of "
+                                + MAX_CODE_MAP_ENTRY_BYTES + " bytes");
+            }
         }
     }
 

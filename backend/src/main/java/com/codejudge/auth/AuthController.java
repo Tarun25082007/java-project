@@ -63,9 +63,12 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(
             @AuthenticationPrincipal User currentUser,
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String refreshCookie,
             HttpServletResponse response) {
         if (currentUser != null) {
             authService.revokeTokens(currentUser);
+        } else if (refreshCookie != null && !refreshCookie.isBlank()) {
+            authService.revokeTokensByRefreshToken(refreshCookie);
         }
         setRefreshCookie(response, "", Duration.ZERO);
         return ResponseEntity.noContent().build();

@@ -15,8 +15,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
-import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -106,11 +108,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             evictExpiredWindows(now);
             if (requestWindows.size() > MAX_TRACKED_KEYS) {
                 int toRemove = requestWindows.size() - MAX_TRACKED_KEYS;
-                Iterator<Map.Entry<String, ClientWindow>> it = requestWindows.entrySet().iterator();
-                while (it.hasNext() && toRemove > 0) {
-                    it.next();
-                    it.remove();
-                    toRemove--;
+                List<Map.Entry<String, ClientWindow>> entries = new ArrayList<>(requestWindows.entrySet());
+                entries.sort(Comparator.comparingLong(e -> e.getValue().lastSeenMs));
+                for (int i = 0; i < toRemove && i < entries.size(); i++) {
+                    Map.Entry<String, ClientWindow> oldest = entries.get(i);
+                    requestWindows.remove(oldest.getKey(), oldest.getValue());
                 }
             }
         }
@@ -124,7 +126,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 while (!window.timestamps.isEmpty() && now - window.timestamps.peekFirst() >= WINDOW_MS) {
                     window.timestamps.pollFirst();
                 }
-                return window.timestamps.isEmpty();
+                return window.timestamps.isEmpty() && (now - window.lastSeenMs >= WINDOW_MS);
             } finally {
                 window.lock.unlock();
             }

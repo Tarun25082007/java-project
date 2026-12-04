@@ -70,7 +70,7 @@ export default function Leaderboard() {
             </div>
           ) : error ? (
             <div className="p-4">
-              <ErrorState title="Could not load leaderboard" message={error} onRetry={loadData} />
+              <ErrorState title="Could not load leaderboard" message={error} onRetry={handleRefresh} />
             </div>
           ) : entries.length === 0 ? (
             <div className="p-4">

@@ -58,7 +58,7 @@ class PlagiarismServiceTest {
                 .sourceCode(code).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
         when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
-        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
+        when(submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
 
@@ -107,7 +107,7 @@ class PlagiarismServiceTest {
                 .sourceCode(codeB).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
         when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
-        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
+        when(submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
 
@@ -153,7 +153,7 @@ class PlagiarismServiceTest {
                 .sourceCode(codeB).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
         when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
-        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
+        when(submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
 
@@ -175,7 +175,7 @@ class PlagiarismServiceTest {
                 .verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
         when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
-        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L))
+        when(submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(1L))
                 .thenReturn(List.of(newerAlice, olderAlice));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
@@ -218,7 +218,7 @@ class PlagiarismServiceTest {
                 .integritySignals("").build();
 
         when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
-        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
+        when(submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = plagiarismService.analyzeProblem(1L);
 
@@ -263,7 +263,7 @@ class PlagiarismServiceTest {
                 .sourceCode(distinctCode).verdict("ACCEPTED").createdAt(LocalDateTime.now()).build();
 
         when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
-        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(d, c, b, a));
+        when(submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(1L)).thenReturn(List.of(d, c, b, a));
 
         List<CollusionClusterResponse> clusters = plagiarismService.detectClusters(1L, 75.0, false);
         assertEquals(1, clusters.size());
@@ -303,7 +303,7 @@ class PlagiarismServiceTest {
         when(problemRepository.findById(1L)).thenReturn(java.util.Optional.of(problem));
         when(submissionRepository.findById(2L)).thenReturn(java.util.Optional.of(a2));
         when(submissionRepository.findById(3L)).thenReturn(java.util.Optional.of(b1));
-        when(submissionRepository.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(b1, a2, a1));
+        when(submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(1L)).thenReturn(List.of(b1, a2, a1));
 
         SubmissionTimelineResponse timelines = plagiarismService.getPairTimelines(1L, 2L, 3L);
         assertEquals(2, timelines.attemptsA().size());

@@ -84,7 +84,7 @@ public class AuthService {
         User user = userRepository.findByEmailIgnoreCase(claims.getSubject())
                 .orElseThrow(() -> new BadCredentialsException("User no longer exists"));
         Long tokenVer = claims.get("ver", Long.class);
-        if (tokenVer != null && tokenVer != user.getTokenVersion()) {
+        if (tokenVer == null || tokenVer != user.getTokenVersion()) {
             throw new BadCredentialsException("Refresh token has been revoked");
         }
         return issueTokens(user);
@@ -99,6 +99,25 @@ public class AuthService {
             persisted.setTokenVersion(persisted.getTokenVersion() + 1);
             userRepository.save(persisted);
         });
+    }
+
+    @Transactional
+    public void revokeTokensByRefreshToken(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return;
+        }
+        try {
+            Claims claims = jwtService.parseAndValidate(refreshToken);
+            if (!"REFRESH".equals(claims.get("type", String.class))) {
+                return;
+            }
+            String email = claims.getSubject();
+            if (email != null && !email.isBlank()) {
+                userRepository.findByEmailIgnoreCase(email).ifPresent(this::revokeTokens);
+            }
+        } catch (Exception ignored) {
+            // Ignore invalid or expired refresh tokens during logout
+        }
     }
 
     @Transactional(readOnly = true)

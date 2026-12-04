@@ -41,6 +41,7 @@ function SidebarNavContent({ onNavigate }) {
   const instructorNav = [
     { to: '/instructor', label: 'Instructor Hub', icon: ShieldAlert, end: true },
     { to: '/instructor/problems/new', label: 'Problem Studio', icon: FilePlus2, matchPrefix: '/instructor/problems' },
+    { to: '/instructor/labs/new', label: 'Lab Studio', icon: FlaskConical, matchPrefix: '/instructor/labs' },
     { to: '/instructor/plagiarism', label: 'Plagiarism Detection', icon: GitCompareArrows },
   ];
 

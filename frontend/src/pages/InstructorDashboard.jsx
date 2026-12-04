@@ -46,6 +46,7 @@ export default function InstructorDashboard() {
   const [analytics, setAnalytics] = useState(null);
   const [problems, setProblems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -79,13 +80,17 @@ export default function InstructorDashboard() {
   };
 
   const handleDeleteProblem = async (problem) => {
+    if (deletingId !== null) return;
     if (!window.confirm(`Delete "${problem.title}" and all its submissions?`)) return;
+    setDeletingId(problem.id);
     try {
       await deleteProblem(problem.id);
       toast.success(`Deleted "${problem.title}"`);
       loadDashboard();
     } catch (err) {
       toast.error(err?.message || 'Failed to delete problem');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -309,8 +314,9 @@ export default function InstructorDashboard() {
                         </Link>
                         <button
                           type="button"
+                          disabled={deletingId === p.id}
                           onClick={() => handleDeleteProblem(p)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-danger-muted/30 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-muted/60"
+                          className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-danger-muted/30 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-muted/60 disabled:opacity-50"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>

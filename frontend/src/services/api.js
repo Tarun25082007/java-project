@@ -23,6 +23,7 @@ let authHooks = {
 };
 
 let activeRefreshPromise = null;
+let inFlightRefreshRequest = null;
 
 export function configureApiAuth(hooks) {
   authHooks = { ...authHooks, ...hooks };
@@ -190,7 +191,10 @@ async function requestJson(path, options = {}, retried = false) {
         );
       }
       authHooks.onAuthFailure?.();
-    } catch {
+    } catch (refreshErr) {
+      if (refreshErr?.name === 'AbortError' || signal?.aborted) {
+        throw refreshErr;
+      }
       authHooks.onAuthFailure?.();
     }
   }
@@ -208,10 +212,18 @@ async function requestJson(path, options = {}, retried = false) {
   }
 
   if (!response.ok) {
-    const serverMessage =
+    let serverMessage =
       isPlainObject(payload) && typeof payload.message === 'string' && payload.message
         ? payload.message
         : `Request failed with status ${response.status}`;
+    if (isPlainObject(payload?.fields)) {
+      const fieldMessages = Object.entries(payload.fields)
+        .map(([field, msg]) => `${field}: ${msg}`)
+        .join('; ');
+      if (fieldMessages) {
+        serverMessage = `${serverMessage} (${fieldMessages})`;
+      }
+    }
     throw new ApiError(serverMessage, {
       status: response.status,
       details: payload,
@@ -226,8 +238,17 @@ export const authApi = {
     requestJson('/api/auth/register', { method: 'POST', body: payload, skipAuthRefresh: true }),
   login: (payload) =>
     requestJson('/api/auth/login', { method: 'POST', body: payload, skipAuthRefresh: true }),
-  refresh: () =>
-    requestJson('/api/auth/refresh', { method: 'POST', skipAuthRefresh: true }),
+  refresh: () => {
+    if (!inFlightRefreshRequest) {
+      inFlightRefreshRequest = requestJson('/api/auth/refresh', {
+        method: 'POST',
+        skipAuthRefresh: true,
+      }).finally(() => {
+        inFlightRefreshRequest = null;
+      });
+    }
+    return inFlightRefreshRequest;
+  },
   logout: () =>
     requestJson('/api/auth/logout', { method: 'POST', skipAuthRefresh: true, keepalive: true }),
   me: () => requestJson('/api/auth/me'),
@@ -317,12 +338,18 @@ export async function createSubmission(submissionRequest, { signal } = {}) {
     throw new ApiError('Source code cannot be empty.', { status: 400 });
   }
 
+  const hasLabId =
+    submissionRequest.labId !== undefined &&
+    submissionRequest.labId !== null &&
+    submissionRequest.labId !== '';
+  const labId = hasLabId ? requirePositiveId(submissionRequest.labId, 'lab ID') : null;
+
   const body = {
     problemId,
     language,
     sourceCode,
     ...(studentName ? { studentName } : {}),
-    ...(submissionRequest.labId ? { labId: Number(submissionRequest.labId) } : {}),
+    ...(labId !== null ? { labId } : {}),
     ...(isPlainObject(submissionRequest.telemetry)
       ? { telemetry: submissionRequest.telemetry }
       : {}),
@@ -418,12 +445,13 @@ export async function getSubmissions({ problemId, verdict, language, mine, page 
 }
 
 export function streamSubmissionResult(id, { onUpdate, onError } = {}) {
+  const numericId = requirePositiveId(id, 'submission ID');
   if (typeof EventSource === 'undefined') {
     return () => {};
   }
   const token = authHooks.getAccessToken?.();
   const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-  const source = new EventSource(`${API_BASE_URL}/api/submissions/${id}/stream${qs}`, {
+  const source = new EventSource(`${API_BASE_URL}/api/submissions/${numericId}/stream${qs}`, {
     withCredentials: true,
   });
 

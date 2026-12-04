@@ -177,7 +177,7 @@ class SecurityAndRegressionTest {
         when(problemRepo.findById(1L)).thenReturn(Optional.of(problem));
         when(problemRepo.existsById(1L)).thenReturn(true);
         when(submissionRepo.findMaxIdByProblemId(1L)).thenReturn(Optional.of(2L));
-        when(submissionRepo.findByProblemIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
+        when(submissionRepo.findByProblemIdWithUserOrderByCreatedAtDesc(1L)).thenReturn(List.of(subB, subA));
 
         List<PlagiarismPairResponse> pairs = service.analyzeProblem(1L, false);
         assertEquals(1, pairs.size(), "Users with same displayName but different IDs must be compared");

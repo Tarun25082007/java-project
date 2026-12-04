@@ -1,6 +1,7 @@
 package com.codejudge.data;
 
 import com.codejudge.auth.JwtService;
+import com.codejudge.auth.User;
 import com.codejudge.auth.UserRepository;
 import com.codejudge.common.dto.ProblemDetailResponse;
 import com.codejudge.common.dto.ProblemSummaryResponse;
@@ -49,7 +50,7 @@ class ProblemControllerTest {
     void listProblems_returns200AndJsonArray() throws Exception {
         ProblemSummaryResponse summary = new ProblemSummaryResponse(
                 1L, "Target Sum", "EASY", 2000, 256, List.of("arrays"), 50.0, 2L, "UNSOLVED");
-        when(problemService.getAllProblems(isNull(), isNull(), isNull(), isNull())).thenReturn(List.of(summary));
+        when(problemService.getAllProblems((User) isNull(), isNull(), isNull(), isNull())).thenReturn(List.of(summary));
 
         mockMvc.perform(get("/api/problems"))
                 .andExpect(status().isOk())
@@ -67,7 +68,7 @@ class ProblemControllerTest {
                 List.of("arrays"), "", Map.of(), 50.0, "UNSOLVED", List.of(sample)
         );
 
-        when(problemService.getProblemById(1L, null)).thenReturn(detail);
+        when(problemService.getProblemById(1L, (User) null)).thenReturn(detail);
 
         mockMvc.perform(get("/api/problems/1"))
                 .andExpect(status().isOk())
@@ -126,7 +127,7 @@ class ProblemControllerTest {
 
     @Test
     void getProblemDetails_notFound_returns404() throws Exception {
-        when(problemService.getProblemById(999L, null))
+        when(problemService.getProblemById(999L, (User) null))
                 .thenThrow(new ResourceNotFoundException("Problem not found with id: 999"));
 
         mockMvc.perform(get("/api/problems/999"))

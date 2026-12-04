@@ -14,7 +14,10 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const destination = location.state?.from?.pathname || '/problems';
+  const from = location.state?.from;
+  const destination = from
+    ? `${from.pathname || '/problems'}${from.search || ''}${from.hash || ''}`
+    : '/problems';
 
   const handleSubmit = async (e) => {
     e.preventDefault();

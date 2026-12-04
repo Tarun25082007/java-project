@@ -11,6 +11,10 @@ export default class ErrorBoundary extends Component {
     return { hasError: true, error };
   }
 
+  componentDidCatch(error, errorInfo) {
+    console.error('UI ErrorBoundary caught:', error, errorInfo);
+  }
+
   handleReset = () => {
     this.setState({ hasError: false, error: null });
     window.location.assign('/problems');

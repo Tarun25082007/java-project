@@ -1,3 +1,4 @@
+import 'katex/dist/katex.min.css';
 import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -25,6 +26,7 @@ export default function ProblemEditor() {
   const [loadError, setLoadError] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [activeStarterLang, setActiveStarterLang] = useState('JAVA');
 
@@ -100,6 +102,22 @@ export default function ProblemEditor() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!form.title.trim() || !form.description.trim()) {
+      toast.error('Problem title and description are required');
+      return;
+    }
+    if (
+      form.testCases.length === 0 ||
+      form.testCases.some(
+        (tc) =>
+          tc.input == null ||
+          tc.expectedOutput == null ||
+          (!String(tc.input).trim() && !String(tc.expectedOutput).trim())
+      )
+    ) {
+      toast.error('Each test case must have input or expected output');
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -140,14 +158,17 @@ export default function ProblemEditor() {
   };
 
   const handleDelete = async () => {
-    if (!isEdit) return;
+    if (!isEdit || deleting) return;
     if (!window.confirm('Delete this problem permanently?')) return;
+    setDeleting(true);
     try {
       await deleteProblem(id);
       toast.success('Problem deleted');
       navigate('/instructor', { replace: true });
     } catch (err) {
       toast.error(err?.message || 'Delete failed');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -192,10 +213,11 @@ export default function ProblemEditor() {
             <button
               type="button"
               onClick={handleDelete}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-muted/30 px-3 py-2 text-xs font-medium text-danger hover:bg-danger-muted/60"
+              disabled={deleting || saving}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-muted/30 px-3 py-2 text-xs font-medium text-danger hover:bg-danger-muted/60 disabled:opacity-60"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete
+              {deleting ? 'Deleting...' : 'Delete'}
             </button>
           ) : null}
           <button
@@ -278,7 +300,7 @@ export default function ProblemEditor() {
             <label className="mb-1 block text-xs font-medium text-text-secondary">Memory Limit (MB)</label>
             <input
               type="number"
-              min="16"
+              min="32"
               max="1024"
               value={form.memoryLimitMb}
               onChange={(e) => setForm((f) => ({ ...f, memoryLimitMb: e.target.value }))}

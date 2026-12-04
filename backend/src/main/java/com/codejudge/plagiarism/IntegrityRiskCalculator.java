@@ -42,9 +42,11 @@ public final class IntegrityRiskCalculator {
         }
         long durationMs = clampLong(raw.codingDurationMs(), MAX_DURATION_MS);
         int keystrokes = clampInt(raw.keystrokeCount(), MAX_COUNT);
-        int pasteCount = clampInt(raw.pasteCount(), MAX_COUNT);
-        int pastedChars = clampInt(raw.pastedChars(), MAX_COUNT);
-        int largestPaste = Math.min(clampInt(raw.largestPasteChars(), MAX_COUNT), Math.max(pastedChars, clampInt(raw.largestPasteChars(), MAX_COUNT)));
+        int largestPaste = clampInt(raw.largestPasteChars(), MAX_COUNT);
+        int pastedChars = Math.max(clampInt(raw.pastedChars(), MAX_COUNT), largestPaste);
+        int pasteCount = pastedChars > 0
+                ? Math.max(1, clampInt(raw.pasteCount(), MAX_COUNT))
+                : clampInt(raw.pasteCount(), MAX_COUNT);
         int tabBlurs = clampInt(raw.tabBlurCount(), MAX_COUNT);
 
         int codeLength = countMeaningfulChars(sourceCode);

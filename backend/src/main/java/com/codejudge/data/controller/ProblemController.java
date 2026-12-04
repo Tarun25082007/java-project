@@ -32,8 +32,7 @@ public class ProblemController {
             @RequestParam(name = "search", required = false) String search,
             @RequestParam(name = "difficulty", required = false) String difficulty,
             @RequestParam(name = "tag", required = false) String tag) {
-        Long userId = currentUser != null ? currentUser.getId() : null;
-        return ResponseEntity.ok(problemService.getAllProblems(userId, search, difficulty, tag));
+        return ResponseEntity.ok(problemService.getAllProblems(currentUser, search, difficulty, tag));
     }
 
     /**
@@ -43,8 +42,7 @@ public class ProblemController {
     public ResponseEntity<ProblemDetailResponse> getProblemDetails(
             @PathVariable Long id,
             @AuthenticationPrincipal User currentUser) {
-        Long userId = currentUser != null ? currentUser.getId() : null;
-        return ResponseEntity.ok(problemService.getProblemById(id, userId));
+        return ResponseEntity.ok(problemService.getProblemById(id, currentUser));
     }
 
     /**

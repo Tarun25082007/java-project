@@ -254,6 +254,11 @@ public class SubmissionService {
             log.warn("Submission {} not found when saving judge result", submissionId);
             return null;
         }
+        if (!"PENDING".equals(submission.getVerdict())) {
+            log.debug("Submission {} already finalized with verdict {}; skipping duplicate outcome",
+                    submissionId, submission.getVerdict());
+            return null;
+        }
 
         Long ownerUserId = submission.getUser() != null ? submission.getUser().getId() : null;
 
@@ -374,6 +379,8 @@ public class SubmissionService {
                 filterUserId,
                 normalizedVerdict,
                 normalizedLanguage,
+                !isInstructor,
+                LocalDateTime.now(),
                 PageRequest.of(safePage, safeSize)
         );
 
@@ -407,9 +414,11 @@ public class SubmissionService {
     @Transactional(readOnly = true)
     public List<LeaderboardEntryResponse> getLeaderboard() {
         List<Object[]> rows = submissionRepository.aggregateLeaderboard(LocalDateTime.now());
-        List<LeaderboardEntryResponse> entries = new ArrayList<>(rows.size());
+        int limit = Math.min(rows.size(), 100);
+        List<LeaderboardEntryResponse> entries = new ArrayList<>(limit);
         int rank = 1;
-        for (Object[] row : rows) {
+        for (int i = 0; i < limit; i++) {
+            Object[] row = rows.get(i);
             Long userId = ((Number) row[0]).longValue();
             String username = (String) row[1];
             String displayName = (String) row[2];
@@ -623,6 +632,12 @@ public class SubmissionService {
             validateActiveLabRunAccess(problem.getId(), resolveAuthenticatedUser());
         } else if (request.customInput() == null) {
             throw new BadRequestException("Either problemId or customInput is required");
+        } else {
+            User currentUser = resolveAuthenticatedUser();
+            if (labRepository != null && currentUser != null && !"INSTRUCTOR".equalsIgnoreCase(currentUser.getRole())
+                    && !labRepository.findActiveExamLabsForStudent(currentUser.getId(), LocalDateTime.now()).isEmpty()) {
+                throw new BadRequestException("Code runner is disabled while an exam-mode lab is active");
+            }
         }
 
         List<Long> sampleTestCaseIds = List.of();
@@ -691,6 +706,10 @@ public class SubmissionService {
                 if (requiresCode) {
                     throw new BadRequestException(
                             "This problem is restricted to an active lab; join the lab with its access code first");
+                }
+                if (activeLab.isHideVerdictsUntilEnd()) {
+                    enforceLabAllowedLanguage(activeLab, language);
+                    return activeLab.getId();
                 }
             }
             return null;

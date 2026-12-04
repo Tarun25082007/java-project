@@ -96,7 +96,7 @@ export default function Labs() {
       {loading ? (
         <LoadingSkeleton lines={6} />
       ) : error ? (
-        <ErrorState title="Could not load labs" message={error} onRetry={() => loadLabs()} />
+        <ErrorState title="Could not load labs" message={error} onRetry={handleRefresh} />
       ) : labs.length === 0 ? (
         <EmptyState
           title="No coding labs scheduled"

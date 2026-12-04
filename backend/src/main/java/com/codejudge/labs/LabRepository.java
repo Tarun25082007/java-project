@@ -36,4 +36,22 @@ public interface LabRepository extends JpaRepository<Lab, Long> {
             WHERE l.id = :id
             """)
     Optional<Lab> findByIdWithProblems(@Param("id") Long id);
+
+    @Query("""
+            SELECT DISTINCT l FROM Lab l
+            LEFT JOIN FETCH l.problems lp
+            WHERE l.endTime >= :now
+              AND (l.startTime > :now OR (l.accessCode IS NOT NULL AND TRIM(l.accessCode) <> ''))
+            """)
+    List<Lab> findGatedUpcomingOrActiveLabs(@Param("now") LocalDateTime now);
+
+    @Query("""
+            SELECT DISTINCT l FROM Lab l
+            WHERE l.hideVerdictsUntilEnd = true
+              AND l.startTime <= :now
+              AND l.endTime > :now
+              AND (l.accessCode IS NULL OR TRIM(l.accessCode) = ''
+                   OR EXISTS (SELECT 1 FROM LabEnrollment e WHERE e.lab = l AND e.user.id = :userId))
+            """)
+    List<Lab> findActiveExamLabsForStudent(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 }

@@ -15,6 +15,7 @@ export default memo(function TestCasePanel({
   onCustomInputChange,
   onRunCustomInput,
   isRunning = false,
+  runDisabled = false,
   runResult = null,
   runError = null,
   submissionState,
@@ -181,7 +182,7 @@ export default memo(function TestCasePanel({
               </label>
               <button
                 type="button"
-                disabled={isRunning}
+                disabled={isRunning || runDisabled}
                 onClick={() => onRunCustomInput?.(customInput)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
               >
@@ -189,6 +190,11 @@ export default memo(function TestCasePanel({
                 <span>{isRunning ? 'Running...' : 'Run Custom Input'}</span>
               </button>
             </div>
+            {runDisabled ? (
+              <p className="rounded-lg border border-warning/30 bg-warning-muted/35 px-3 py-1.5 text-[11px] text-warning">
+                Custom input runner is disabled while Exam Mode is active. Use Submit to evaluate.
+              </p>
+            ) : null}
             <textarea
               id="custom-stdin"
               rows={5}

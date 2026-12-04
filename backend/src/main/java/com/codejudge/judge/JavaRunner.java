@@ -104,10 +104,11 @@ public final class JavaRunner implements LanguageRunner {
 
     @Override
     public ProcessBuilder buildRunProcess(Path workDir) {
+        int minHeapMb = Math.min(32, Math.max(8, javaMaxMemoryMb));
         return new ProcessBuilder(
                 "java",
                 "-Xmx" + javaMaxMemoryMb + "m",
-                "-Xms32m",
+                "-Xms" + minHeapMb + "m",
                 "-XX:ActiveProcessorCount=1",
                 "-XX:TieredStopAtLevel=1",
                 "-cp",

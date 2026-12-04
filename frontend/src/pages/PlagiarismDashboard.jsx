@@ -29,12 +29,13 @@ const REVIEW_FILTERS = ['ALL', 'PENDING', 'CONFIRMED', 'DISMISSED'];
 export default function PlagiarismDashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [problems, setProblems] = useState(IS_DEMO_MODE ? MOCK_PROBLEMS : []);
+  const [problemsLoaded, setProblemsLoaded] = useState(IS_DEMO_MODE);
   const paramProblemId = searchParams.get('problemId');
 
   const selectedProblemId =
     paramProblemId && problems.some((p) => String(p.id) === String(paramProblemId))
       ? String(paramProblemId)
-      : paramProblemId || String(problems[0]?.id || '1');
+      : paramProblemId || (problems[0]?.id ? String(problems[0].id) : '');
 
   const [pairs, setPairs] = useState([]);
   const [clusters, setClusters] = useState([]);
@@ -67,24 +68,24 @@ export default function PlagiarismDashboard() {
       })
       .catch(() => {
         // Handled by main report fetch
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setProblemsLoaded(true);
       });
     return () => controller.abort();
   }, [setSearchParams]);
 
   const clusterThreshold = Math.max(50, threshold);
+  const canFetch = Boolean(selectedProblemId) && (Boolean(paramProblemId) || problemsLoaded);
 
   useEffect(() => {
+    if (!canFetch) {
+      return undefined;
+    }
     const controller = new AbortController();
 
-    Promise.all([
-      getPlagiarismReport(selectedProblemId, { crossLanguage, signal: controller.signal }),
-      getPlagiarismClusters(selectedProblemId, {
-        threshold: clusterThreshold,
-        crossLanguage,
-        signal: controller.signal,
-      }).catch(() => []),
-    ])
-      .then(([data, clusterData]) => {
+    getPlagiarismReport(selectedProblemId, { crossLanguage, signal: controller.signal })
+      .then((data) => {
         if (controller.signal.aborted) return;
         const sorted = [...data].sort(
           (a, b) =>
@@ -93,7 +94,6 @@ export default function PlagiarismDashboard() {
             (b.similarityPercent || 0) - (a.similarityPercent || 0)
         );
         setPairs(sorted);
-        setClusters(Array.isArray(clusterData) ? clusterData : []);
         setError(null);
         setIsMockReport(false);
       })
@@ -105,12 +105,10 @@ export default function PlagiarismDashboard() {
             (a, b) => (b.similarityPercent || 0) - (a.similarityPercent || 0)
           );
           setPairs(mockPairs);
-          setClusters([]);
           setError(null);
           setIsMockReport(true);
         } else {
           setPairs([]);
-          setClusters([]);
           setIsMockReport(false);
           setError(err?.message || 'Failed to load plagiarism report.');
         }
@@ -120,9 +118,36 @@ export default function PlagiarismDashboard() {
       });
 
     return () => controller.abort();
-  }, [selectedProblemId, crossLanguage, clusterThreshold, reloadTick]);
+  }, [selectedProblemId, crossLanguage, reloadTick, canFetch]);
+
+  useEffect(() => {
+    if (!canFetch) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    getPlagiarismClusters(selectedProblemId, {
+      threshold: clusterThreshold,
+      crossLanguage,
+      signal: controller.signal,
+    })
+      .then((clusterData) => {
+        if (!controller.signal.aborted) {
+          setClusters(Array.isArray(clusterData) ? clusterData : []);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setClusters([]);
+        }
+      });
+    return () => controller.abort();
+  }, [selectedProblemId, crossLanguage, clusterThreshold, reloadTick, canFetch]);
+
+  const effectiveLoading = loading && (!problemsLoaded || canFetch);
+  const visibleClusters = canFetch ? clusters : [];
 
   const filteredPairs = useMemo(() => {
+    if (!canFetch) return [];
     const query = searchQuery.trim().toLowerCase();
     return pairs.filter((pair) => {
       const effectiveScore = Math.max(pair.similarityPercent ?? 0, pair.combinedRiskScore ?? 0);
@@ -138,7 +163,7 @@ export default function PlagiarismDashboard() {
         String(pair.submissionBId).includes(query);
       return meetsThreshold && matchesReview && matchesQuery;
     });
-  }, [pairs, threshold, reviewFilter, searchQuery]);
+  }, [canFetch, pairs, threshold, reviewFilter, searchQuery]);
 
   const effectiveSelectedPair = useMemo(() => {
     if (filteredPairs.length === 0) return null;
@@ -160,7 +185,8 @@ export default function PlagiarismDashboard() {
   const handleReviewUpdated = (subAId, subBId, status, notes) => {
     setPairs((prev) =>
       prev.map((p) =>
-        p.submissionAId === subAId && p.submissionBId === subBId
+        (p.submissionAId === subAId && p.submissionBId === subBId) ||
+        (p.submissionAId === subBId && p.submissionBId === subAId)
           ? { ...p, reviewStatus: status, reviewNotes: notes }
           : p
       )
@@ -273,10 +299,10 @@ export default function PlagiarismDashboard() {
           <button
             type="button"
             onClick={triggerReload}
-            disabled={loading}
+            disabled={effectiveLoading}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary hover:bg-card-hover"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${effectiveLoading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
         </div>
@@ -345,7 +371,7 @@ export default function PlagiarismDashboard() {
         </div>
       </div>
 
-      {loading ? (
+      {effectiveLoading ? (
         <LoadingSkeleton rows={6} />
       ) : error ? (
         <ErrorState
@@ -361,7 +387,7 @@ export default function PlagiarismDashboard() {
       ) : (
         <div className="space-y-5">
           <CollusionClustersPanel
-            clusters={clusters}
+            clusters={visibleClusters}
             threshold={clusterThreshold}
             onSelectEdge={(edgePair) => {
               const found = pairs.find(

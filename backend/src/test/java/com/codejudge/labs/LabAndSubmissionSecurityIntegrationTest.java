@@ -20,6 +20,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.servlet.http.Cookie;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 
@@ -358,6 +359,101 @@ class LabAndSubmissionSecurityIntegrationTest {
         SecurityContextHolder.clearContext();
         assertThrows(AccessDeniedException.class,
                 () -> submissionService.getSubmissionsByProblem(problem.getId()));
+    }
+
+    @Test
+    void openExamMode_bindsNullLabIdSubmit_blocksVerdictFilterOracle_hidesUpcomingAndGatedProblems() throws Exception {
+        User student = createUser("oracle_student", "oracle_student@example.com", "STUDENT");
+        String studentToken = jwtService.generateAccessToken(student);
+
+        Problem openExamProblem = createSampleProblem("Open Exam Problem");
+        Lab openExamLab = Lab.builder()
+                .title("Open Exam Lab")
+                .startTime(LocalDateTime.now().minusMinutes(5))
+                .endTime(LocalDateTime.now().plusHours(2))
+                .hideVerdictsUntilEnd(true)
+                .accessCode(null)
+                .createdAt(LocalDateTime.now())
+                .build();
+        openExamLab.addProblem(LabProblem.builder().problem(openExamProblem).orderIndex(0).points(100).build());
+        openExamLab = labRepository.save(openExamLab);
+
+        // Submitting with labId=null for an open hideVerdictsUntilEnd exam binds to the lab and masks verdict
+        mockMvc.perform(post("/api/submissions")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"problemId": %d, "language": "JAVA", "sourceCode": "class Main { public static void main(String[] a){} }"}
+                                """.formatted(openExamProblem.getId())))
+                .andExpect(status().isCreated());
+
+        // Seed an ACCEPTED submission in the active open exam lab and verify verdict=ACCEPTED filter oracle returns 0
+        submissionRepository.save(Submission.builder()
+                .problem(openExamProblem)
+                .user(student)
+                .labId(openExamLab.getId())
+                .studentName(student.getDisplayName())
+                .language("JAVA")
+                .sourceCode("class Main {}")
+                .verdict("ACCEPTED")
+                .passedCount(1)
+                .totalCount(1)
+                .createdAt(LocalDateTime.now())
+                .build());
+
+        mockMvc.perform(get("/api/submissions")
+                        .param("mine", "true")
+                        .param("problemId", String.valueOf(openExamProblem.getId()))
+                        .param("verdict", "ACCEPTED")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        // UPCOMING lab hides problems from students
+        Problem upcomingProblem = createSampleProblem("Upcoming Lab Problem");
+        Lab upcomingLab = Lab.builder()
+                .title("Upcoming Lab")
+                .startTime(LocalDateTime.now().plusHours(1))
+                .endTime(LocalDateTime.now().plusHours(3))
+                .createdAt(LocalDateTime.now())
+                .build();
+        upcomingLab.addProblem(LabProblem.builder().problem(upcomingProblem).orderIndex(0).points(100).build());
+        upcomingLab = labRepository.save(upcomingLab);
+
+        mockMvc.perform(get("/api/labs/" + upcomingLab.getId())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.problems").isEmpty());
+
+        // Gated active lab blocks GET /api/problems/{id} with 403 for unenrolled students
+        Problem gatedProblem = createSampleProblem("Gated Catalog Problem");
+        Lab gatedLab = Lab.builder()
+                .title("Gated Catalog Lab")
+                .accessCode("GATE-123")
+                .startTime(LocalDateTime.now().minusMinutes(5))
+                .endTime(LocalDateTime.now().plusHours(2))
+                .createdAt(LocalDateTime.now())
+                .build();
+        gatedLab.addProblem(LabProblem.builder().problem(gatedProblem).orderIndex(0).points(100).build());
+        labRepository.save(gatedLab);
+
+        mockMvc.perform(get("/api/problems/" + gatedProblem.getId())
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void logout_withOnlyRefreshCookie_revokesRefreshToken() throws Exception {
+        User student = createUser("cookie_logout_student", "cookie_logout@example.com", "STUDENT");
+        String refreshToken = jwtService.generateRefreshToken(student);
+
+        mockMvc.perform(post("/api/auth/logout")
+                        .cookie(new Cookie("codejudge_refresh", refreshToken)))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(new Cookie("codejudge_refresh", refreshToken)))
+                .andExpect(status().isUnauthorized());
     }
 
     private User createUser(String username, String email, String role) {

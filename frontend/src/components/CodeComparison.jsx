@@ -15,6 +15,26 @@ import SimilarityBadge from './SimilarityBadge';
 import { LoadingSkeleton } from './StatusState';
 import VerdictBadge from './VerdictBadge';
 
+function handleDiffBeforeMount(monaco) {
+  monaco.editor.defineTheme('codejudge-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [],
+    colors: {
+      'editor.background': '#0B1120',
+      'editor.foreground': '#F8FAFC',
+      'editor.lineHighlightBackground': '#111827',
+      'editor.selectionBackground': '#1D4ED844',
+      'editorLineNumber.foreground': '#475569',
+      'editorLineNumber.activeForeground': '#94A3B8',
+      'editorGutter.background': '#0B1120',
+      'editorCursor.foreground': '#3B82F6',
+      'editorIndentGuide.background1': '#1E293B',
+      'editorIndentGuide.activeBackground1': '#334155',
+    },
+  });
+}
+
 function CodePane({ studentName, submissionId, language, code, matchedLines, highlightMatches }) {
   const lines = (code || '').split('\n');
   const matchedSet = new Set(matchedLines || []);
@@ -224,6 +244,19 @@ export default function CodeComparison({
         status: reviewStatus,
         notes: reviewNotes,
       });
+      setLoadedState((prev) =>
+        prev.key === pairKey && prev.comparison
+          ? {
+              ...prev,
+              comparison: {
+                ...prev.comparison,
+                reviewStatus: updated.status,
+                reviewNotes: updated.notes,
+              },
+            }
+          : prev
+      );
+      setReviewEdits({ key: pairKey, status: null, notes: null });
       toast.success(`Review saved as ${updated.status}`);
       onReviewUpdated?.(pair.submissionAId, pair.submissionBId, updated.status, updated.notes);
     } catch (err) {
@@ -338,7 +371,8 @@ export default function CodeComparison({
               <div className="h-96 overflow-hidden rounded-xl border border-border-subtle">
                 <DiffEditor
                   height="100%"
-                  theme="vs-dark"
+                  theme="codejudge-dark"
+                  beforeMount={handleDiffBeforeMount}
                   language={getLanguageConfig(comparison.languageA || pair.language).monacoLanguage}
                   original={comparison.codeA || ''}
                   modified={comparison.codeB || ''}

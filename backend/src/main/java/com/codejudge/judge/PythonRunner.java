@@ -39,9 +39,10 @@ public final class PythonRunner implements LanguageRunner {
             return;
         }
         Files.writeString(workDir.resolve("solution.py"), sourceCode, StandardCharsets.UTF_8);
+        String prefix = "import sys as __cj_sys\n__cj_sys.path.insert(0, \".\")\n";
         String runnerCode = harnessCode.contains("solution")
-                ? harnessCode
-                : "from solution import *\n" + harnessCode;
+                ? prefix + "del __cj_sys\n" + harnessCode
+                : prefix + "from solution import *\ndel __cj_sys\n" + harnessCode;
         Files.writeString(workDir.resolve("main.py"), runnerCode, StandardCharsets.UTF_8);
     }
 

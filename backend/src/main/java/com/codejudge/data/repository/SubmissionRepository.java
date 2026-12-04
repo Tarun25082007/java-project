@@ -20,12 +20,21 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
 
     List<Submission> findByProblemIdOrderByCreatedAtDesc(Long problemId);
 
+    @Query("""
+            SELECT s FROM Submission s
+            LEFT JOIN FETCH s.user
+            WHERE s.problem.id = :problemId
+            ORDER BY s.createdAt DESC, s.id DESC
+            """)
+    List<Submission> findByProblemIdWithUserOrderByCreatedAtDesc(@Param("problemId") Long problemId);
+
     List<Submission> findByLabIdOrderByCreatedAtDesc(Long labId);
 
     List<Submission> findByLabIdAndUserIdOrderByCreatedAtDesc(Long labId, Long userId);
 
     @Query("""
             SELECT s FROM Submission s
+            JOIN FETCH s.problem
             LEFT JOIN FETCH s.user
             WHERE s.labId = :labId
             ORDER BY s.createdAt DESC
@@ -71,16 +80,42 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
                     JOIN FETCH s.problem p
                     WHERE (:problemId IS NULL OR p.id = :problemId)
                       AND (:userId IS NULL OR s.user.id = :userId)
-                      AND (:verdict IS NULL OR s.verdict = :verdict)
                       AND (:language IS NULL OR s.language = :language)
+                      AND (:verdict IS NULL
+                           OR (:maskActiveExamVerdicts = true AND s.labId IS NOT NULL AND EXISTS (
+                               SELECT 1 FROM Lab l
+                               WHERE l.id = s.labId
+                                 AND l.hideVerdictsUntilEnd = true
+                                 AND l.endTime > :now
+                           ) AND ((:verdict = 'PENDING' AND s.verdict = 'PENDING')
+                               OR (:verdict = 'SUBMITTED' AND s.verdict <> 'PENDING')))
+                           OR ((:maskActiveExamVerdicts = false OR s.labId IS NULL OR NOT EXISTS (
+                               SELECT 1 FROM Lab l
+                               WHERE l.id = s.labId
+                                 AND l.hideVerdictsUntilEnd = true
+                                 AND l.endTime > :now
+                           )) AND s.verdict = :verdict))
                     ORDER BY s.createdAt DESC, s.id DESC
                     """,
             countQuery = """
                     SELECT COUNT(s) FROM Submission s
                     WHERE (:problemId IS NULL OR s.problem.id = :problemId)
                       AND (:userId IS NULL OR s.user.id = :userId)
-                      AND (:verdict IS NULL OR s.verdict = :verdict)
                       AND (:language IS NULL OR s.language = :language)
+                      AND (:verdict IS NULL
+                           OR (:maskActiveExamVerdicts = true AND s.labId IS NOT NULL AND EXISTS (
+                               SELECT 1 FROM Lab l
+                               WHERE l.id = s.labId
+                                 AND l.hideVerdictsUntilEnd = true
+                                 AND l.endTime > :now
+                           ) AND ((:verdict = 'PENDING' AND s.verdict = 'PENDING')
+                               OR (:verdict = 'SUBMITTED' AND s.verdict <> 'PENDING')))
+                           OR ((:maskActiveExamVerdicts = false OR s.labId IS NULL OR NOT EXISTS (
+                               SELECT 1 FROM Lab l
+                               WHERE l.id = s.labId
+                                 AND l.hideVerdictsUntilEnd = true
+                                 AND l.endTime > :now
+                           )) AND s.verdict = :verdict))
                     """
     )
     Page<Submission> findFiltered(
@@ -88,8 +123,19 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
             @Param("userId") Long userId,
             @Param("verdict") String verdict,
             @Param("language") String language,
+            @Param("maskActiveExamVerdicts") boolean maskActiveExamVerdicts,
+            @Param("now") LocalDateTime now,
             Pageable pageable
     );
+
+    default Page<Submission> findFiltered(
+            Long problemId,
+            Long userId,
+            String verdict,
+            String language,
+            Pageable pageable) {
+        return findFiltered(problemId, userId, verdict, language, false, LocalDateTime.now(), pageable);
+    }
 
     @Query("""
             SELECT DISTINCT s.problem.id FROM Submission s
@@ -119,6 +165,37 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
             GROUP BY s.problem.id
             """)
     List<Object[]> aggregateStatsByProblem();
+
+    @Query("""
+            SELECT s.problem.id,
+                   COUNT(s),
+                   SUM(CASE WHEN s.verdict = 'ACCEPTED' THEN 1 ELSE 0 END)
+            FROM Submission s
+            WHERE (s.labId IS NULL OR NOT EXISTS (
+                SELECT 1 FROM Lab l
+                WHERE l.id = s.labId
+                  AND l.hideVerdictsUntilEnd = true
+                  AND l.endTime > :now
+            ))
+            GROUP BY s.problem.id
+            """)
+    List<Object[]> aggregateStatsByProblem(@Param("now") LocalDateTime now);
+
+    @Query("""
+            SELECT s.problem.id,
+                   COUNT(s),
+                   SUM(CASE WHEN s.verdict = 'ACCEPTED' THEN 1 ELSE 0 END)
+            FROM Submission s
+            WHERE s.problem.id = :problemId
+              AND (s.labId IS NULL OR NOT EXISTS (
+                  SELECT 1 FROM Lab l
+                  WHERE l.id = s.labId
+                    AND l.hideVerdictsUntilEnd = true
+                    AND l.endTime > :now
+              ))
+            GROUP BY s.problem.id
+            """)
+    List<Object[]> aggregateStatsByProblemId(@Param("problemId") Long problemId, @Param("now") LocalDateTime now);
 
     @Query("""
             SELECT s.verdict, COUNT(s)
@@ -160,4 +237,16 @@ public interface SubmissionRepository extends JpaRepository<Submission, Long> {
     Optional<Long> findMaxIdByProblemId(@Param("problemId") Long problemId);
 
     void deleteByProblemId(Long problemId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM SubmissionTestCaseResult r WHERE r.submission.id IN (SELECT s.id FROM Submission s WHERE s.problem.id = :problemId)")
+    void deleteTestCaseResultsByProblemId(@Param("problemId") Long problemId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("DELETE FROM Submission s WHERE s.problem.id = :problemId")
+    void bulkDeleteByProblemId(@Param("problemId") Long problemId);
+
+    @Modifying
+    @Query("UPDATE Submission s SET s.verdict = 'SYSTEM_ERROR', s.compileOutput = :msg WHERE s.verdict = 'PENDING'")
+    int markPendingAsSystemError(@Param("msg") String msg);
 }

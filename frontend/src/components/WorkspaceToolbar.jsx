@@ -1,5 +1,5 @@
 import { ArrowLeft, Play, RotateCcw, Send, Settings2 } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { SUPPORTED_LANGUAGES } from '../utils/codeTemplates';
 
@@ -15,10 +15,33 @@ export default memo(function WorkspaceToolbar({
   onSubmitClick,
   isRunning = false,
   isSubmitting = false,
+  runDisabled = false,
+  runDisabledReason = '',
   editorSettings = { fontSize: 14, wordWrap: 'off', tabSize: 4 },
   onEditorSettingsChange,
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsContainerRef = useRef(null);
+
+  useEffect(() => {
+    if (!settingsOpen) return undefined;
+    const handlePointerDown = (e) => {
+      if (settingsContainerRef.current && !settingsContainerRef.current.contains(e.target)) {
+        setSettingsOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [settingsOpen]);
   const availableLanguages =
     Array.isArray(allowedLanguages) && allowedLanguages.length > 0
       ? SUPPORTED_LANGUAGES.filter((l) => allowedLanguages.includes(l.id))
@@ -57,7 +80,7 @@ export default memo(function WorkspaceToolbar({
           </select>
         </label>
 
-        <div className="relative">
+        <div className="relative" ref={settingsContainerRef}>
           <button
             type="button"
             onClick={() => setSettingsOpen((prev) => !prev)}
@@ -147,8 +170,12 @@ export default memo(function WorkspaceToolbar({
         <button
           type="button"
           onClick={onRunClick}
-          disabled={isRunning || isSubmitting}
-          title="Run code (Ctrl/Cmd + Enter)"
+          disabled={isRunning || isSubmitting || runDisabled}
+          title={
+            runDisabled
+              ? runDisabledReason || 'Code runner is disabled during Exam Mode'
+              : 'Run code (Ctrl/Cmd + Enter)'
+          }
           className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-card px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:bg-card-hover disabled:opacity-60"
         >
           <Play className="h-3.5 w-3.5 text-accent" aria-hidden="true" />

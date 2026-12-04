@@ -18,12 +18,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.regex.Pattern;
 
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
+    private static final Pattern SSE_STREAM_PATH = Pattern.compile("^/api/submissions/\\d+/stream$");
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
@@ -70,7 +72,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
         // Allow EventSource SSE requests to authenticate via ?token= query param
         String path = request.getRequestURI();
-        if (path != null && path.endsWith("/stream")) {
+        if (path != null && SSE_STREAM_PATH.matcher(path).matches()) {
             String queryToken = request.getParameter("token");
             if (queryToken != null && !queryToken.isBlank()) {
                 return queryToken.trim();

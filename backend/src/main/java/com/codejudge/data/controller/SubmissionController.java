@@ -74,7 +74,6 @@ public class SubmissionController {
     public SseEmitter streamSubmissionResult(
             @PathVariable Long id,
             @AuthenticationPrincipal User currentUser) {
-        SubmissionResultResponse current = submissionService.getSubmissionResult(id);
         Long ownerUserId = submissionService.getSubmissionOwnerId(id);
         boolean isInstructor = currentUser != null && "INSTRUCTOR".equalsIgnoreCase(currentUser.getRole());
         Long viewerUserId = currentUser != null ? currentUser.getId() : null;
@@ -85,13 +84,17 @@ public class SubmissionController {
                 ? eventBus.subscribe(id, viewerUserId, isInstructor)
                 : new SseEmitter(120_000L);
         try {
+            SubmissionResultResponse current = submissionService.getSubmissionResult(id);
             emitter.send(SseEmitter.event().name("VERDICT_UPDATE").data(current));
             if (!"PENDING".equals(current.verdict())) {
                 CompletableFuture.runAsync(
                         emitter::complete,
                         CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS, r -> Thread.ofVirtual().start(r)));
             }
-        } catch (IOException | IllegalStateException ex) {
+        } catch (RuntimeException ex) {
+            emitter.completeWithError(ex);
+            throw ex;
+        } catch (IOException ex) {
             emitter.completeWithError(ex);
         }
         return emitter;

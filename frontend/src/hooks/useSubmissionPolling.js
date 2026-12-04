@@ -12,6 +12,7 @@ import {
 
 const POLL_INTERVAL_MS = 1200;
 const MAX_POLL_DURATION_MS = 30000;
+const MAX_SSE_DURATION_MS = 60000;
 const MAX_CONSECUTIVE_POLL_ERRORS = 3;
 
 export function useSubmissionPolling() {
@@ -25,7 +26,7 @@ export function useSubmissionPolling() {
   const abortControllerRef = useRef(null);
   const timerIdRef = useRef(null);
   const sseCloseRef = useRef(null);
-  const sseCloseTimerRef = useRef(null);
+  const sseTimeoutTimerRef = useRef(null);
   const mountedRef = useRef(true);
   const activeRunIdRef = useRef(0);
 
@@ -35,9 +36,9 @@ export function useSubmissionPolling() {
       window.clearTimeout(timerIdRef.current);
       timerIdRef.current = null;
     }
-    if (sseCloseTimerRef.current !== null) {
-      window.clearTimeout(sseCloseTimerRef.current);
-      sseCloseTimerRef.current = null;
+    if (sseTimeoutTimerRef.current !== null) {
+      window.clearTimeout(sseTimeoutTimerRef.current);
+      sseTimeoutTimerRef.current = null;
     }
     if (sseCloseRef.current) {
       sseCloseRef.current();
@@ -119,6 +120,33 @@ export function useSubmissionPolling() {
     (submissionId, runId) => {
       if (typeof EventSource !== 'undefined') {
         let settled = false;
+        sseTimeoutTimerRef.current = window.setTimeout(() => {
+          sseTimeoutTimerRef.current = null;
+          if (settled || !mountedRef.current || activeRunIdRef.current !== runId) return;
+          sseCloseRef.current?.();
+          sseCloseRef.current = null;
+          getSubmissionResult(submissionId)
+            .then((result) => {
+              if (!mountedRef.current || activeRunIdRef.current !== runId) return;
+              setSubmission(result);
+              setError(null);
+              if (String(result.verdict).toUpperCase() === 'PENDING') {
+                setPolling(false);
+                setTimedOut(true);
+              } else {
+                settled = true;
+                setPolling(false);
+                setTimedOut(false);
+                saveSessionSubmission(result);
+              }
+            })
+            .catch(() => {
+              if (!mountedRef.current || activeRunIdRef.current !== runId) return;
+              setPolling(false);
+              setTimedOut(true);
+            });
+        }, MAX_SSE_DURATION_MS);
+
         sseCloseRef.current = streamSubmissionResult(submissionId, {
           onUpdate: (result) => {
             if (!mountedRef.current || activeRunIdRef.current !== runId) return;
@@ -126,20 +154,23 @@ export function useSubmissionPolling() {
             setError(null);
             if (String(result.verdict).toUpperCase() !== 'PENDING') {
               settled = true;
+              if (sseTimeoutTimerRef.current !== null) {
+                window.clearTimeout(sseTimeoutTimerRef.current);
+                sseTimeoutTimerRef.current = null;
+              }
+              sseCloseRef.current?.();
+              sseCloseRef.current = null;
               setPolling(false);
               setTimedOut(false);
               saveSessionSubmission(result);
-              sseCloseTimerRef.current = window.setTimeout(() => {
-                sseCloseTimerRef.current = null;
-                if (activeRunIdRef.current === runId) {
-                  sseCloseRef.current?.();
-                  sseCloseRef.current = null;
-                }
-              }, 500);
             }
           },
           onError: () => {
             if (settled || !mountedRef.current || activeRunIdRef.current !== runId) return;
+            if (sseTimeoutTimerRef.current !== null) {
+              window.clearTimeout(sseTimeoutTimerRef.current);
+              sseTimeoutTimerRef.current = null;
+            }
             sseCloseRef.current = null;
             startPolling(submissionId, runId, Date.now(), 500);
           },

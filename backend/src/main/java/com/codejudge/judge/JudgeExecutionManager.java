@@ -24,7 +24,6 @@ public class JudgeExecutionManager {
     private final JudgeProperties properties;
     private final ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore concurrencySemaphore;
-    private final Semaphore queueCapacitySemaphore;
 
     public JudgeExecutionManager(JudgeService judgeService) {
         this(judgeService, new JudgeMetrics(), new JudgeProperties());
@@ -41,9 +40,7 @@ public class JudgeExecutionManager {
         this.metrics = metrics;
         this.properties = properties;
         int maxConcurrent = Math.max(1, properties.getMaxConcurrentJobs());
-        int maxQueued = Math.max(1, properties.getMaxQueuedJobs());
         this.concurrencySemaphore = new Semaphore(maxConcurrent);
-        this.queueCapacitySemaphore = new Semaphore(maxQueued + maxConcurrent);
     }
 
     @PreDestroy
@@ -90,27 +87,28 @@ public class JudgeExecutionManager {
             Integer timeLimitMs,
             Integer memoryLimitMb,
             String harnessCode) {
-        if (!queueCapacitySemaphore.tryAcquire()) {
-            throw new RejectedExecutionException(
-                    "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
+        int maxQueued = Math.max(1, properties.getMaxQueuedJobs());
+        if (metrics.snapshot().queuedJobs() >= maxQueued) {
+            throw new RejectedExecutionException("Judge queue capacity reached (" + maxQueued + ")");
         }
-        if (!metrics.tryIncrementQueued(properties.getMaxQueuedJobs())) {
-            queueCapacitySemaphore.release();
-            throw new RejectedExecutionException(
-                    "Judge queue capacity reached (" + properties.getMaxQueuedJobs() + ")");
+        boolean preAcquired = concurrencySemaphore.tryAcquire();
+        if (!preAcquired && !metrics.tryIncrementQueued(maxQueued)) {
+            throw new RejectedExecutionException("Judge queue capacity reached (" + maxQueued + ")");
         }
 
         int testCount = testCases == null ? 0 : testCases.size();
 
         try {
             return CompletableFuture.supplyAsync(() -> {
-                boolean acquired = false;
+                boolean acquired = preAcquired;
                 try {
-                    try {
-                        concurrencySemaphore.acquire();
-                        acquired = true;
-                    } finally {
-                        metrics.decrementQueued();
+                    if (!acquired) {
+                        try {
+                            concurrencySemaphore.acquire();
+                            acquired = true;
+                        } finally {
+                            metrics.decrementQueued();
+                        }
                     }
 
                     metrics.incrementActive();
@@ -137,12 +135,14 @@ public class JudgeExecutionManager {
                     if (acquired) {
                         concurrencySemaphore.release();
                     }
-                    queueCapacitySemaphore.release();
                 }
             }, executorService);
         } catch (RuntimeException | Error ex) {
-            metrics.decrementQueued();
-            queueCapacitySemaphore.release();
+            if (preAcquired) {
+                concurrencySemaphore.release();
+            } else {
+                metrics.decrementQueued();
+            }
             throw ex;
         }
     }

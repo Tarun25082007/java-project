@@ -106,6 +106,9 @@ public class PlagiarismService {
             if (sub.getId() != null) {
                 submissionById.put(sub.getId(), sub);
             }
+            if (sub.getUser() != null && "INSTRUCTOR".equalsIgnoreCase(sub.getUser().getRole())) {
+                continue;
+            }
             if (sub.getSourceCode() == null || sub.getSourceCode().isBlank() || sub.getStudentName() == null) {
                 continue;
             }
@@ -439,7 +442,7 @@ public class PlagiarismService {
         }
 
         Map<String, Set<Long>> boilerplateByLang = extractBoilerplateHashes(problem.getStarterCodeJson(), objectMapper);
-        List<Submission> allDesc = submissionRepository.findByProblemIdOrderByCreatedAtDesc(problemId);
+        List<Submission> allDesc = submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(problemId);
 
         String keyA = resolveStudentIdentityKey(subA);
         String keyB = resolveStudentIdentityKey(subB);
@@ -659,9 +662,10 @@ public class PlagiarismService {
 
     private List<Submission> loadOrderedSubmissions(Long problemId) {
         if (transactionTemplate != null) {
-            return transactionTemplate.execute(status -> submissionRepository.findByProblemIdOrderByCreatedAtDesc(problemId));
+            return transactionTemplate.execute(
+                    status -> submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(problemId));
         }
-        return submissionRepository.findByProblemIdOrderByCreatedAtDesc(problemId);
+        return submissionRepository.findByProblemIdWithUserOrderByCreatedAtDesc(problemId);
     }
 
     private List<PlagiarismPairResponse> applyReviewsInTx(Long problemId, List<PlagiarismPairResponse> pairs) {

@@ -180,7 +180,8 @@ public class SandboxJudgeService implements JudgeService {
         if (language == null) {
             throw new IllegalArgumentException("Unsupported language: null");
         }
-        boolean linuxTarget = "docker".equalsIgnoreCase(properties.getSandboxMode());
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        boolean linuxTarget = "docker".equalsIgnoreCase(properties.getSandboxMode()) || !isWindows;
         return switch (language.trim().toUpperCase(Locale.ROOT)) {
             case "JAVA" -> new JavaRunner(effectiveJavaMemoryMb);
             case "C" -> new CRunner(linuxTarget);
@@ -192,20 +193,20 @@ public class SandboxJudgeService implements JudgeService {
     private CompileOutcome compile(
             Path tempDir, List<String> compileCommand, String compilerMissingMessage, int memoryLimitMb) {
         String executionId = UUID.randomUUID().toString();
-        ProcessBuilder pb = sandboxExecutor.buildProcess(tempDir, compileCommand, memoryLimitMb, executionId);
-        boolean needsCleanup = false;
+        ProcessBuilder pb = sandboxExecutor.buildProcess(
+                tempDir, compileCommand, Math.max(256, memoryLimitMb), executionId, false);
+        boolean exitedCleanly = false;
         try {
             long compileTimeoutMs = Math.max(1000L, properties.getCompileTimeoutSeconds() * 1000L);
             ProcessResult result = executeProcess(pb, null, compileTimeoutMs);
             if (result.outputLimitExceeded()) {
-                needsCleanup = true;
                 return new CompileOutcome(false, "Compilation output limit exceeded.");
             }
             if (result.timedOut()) {
-                needsCleanup = true;
                 return new CompileOutcome(false,
                         "Compilation timed out after " + properties.getCompileTimeoutSeconds() + " seconds.");
             }
+            exitedCleanly = true;
             if (result.exitCode() != 0) {
                 String errorOutput = OutputComparator.truncate(
                         result.stderr().isBlank() ? result.stdout() : result.stderr(),
@@ -214,14 +215,12 @@ public class SandboxJudgeService implements JudgeService {
             }
             return new CompileOutcome(true, "");
         } catch (IOException e) {
-            needsCleanup = true;
             return new CompileOutcome(false, compilerMissingMessage);
         } catch (InterruptedException e) {
-            needsCleanup = true;
             Thread.currentThread().interrupt();
             return new CompileOutcome(false, "Compilation interrupted.");
         } finally {
-            if (needsCleanup) {
+            if (!exitedCleanly) {
                 sandboxExecutor.cleanup(executionId);
             }
         }
@@ -234,20 +233,19 @@ public class SandboxJudgeService implements JudgeService {
 
         String executionId = UUID.randomUUID().toString();
         ProcessBuilder pb = sandboxExecutor.buildProcess(
-                tempDir, runner.buildRunProcess(tempDir).command(), memoryLimitMb, executionId);
-        boolean needsCleanup = false;
+                tempDir, runner.buildRunProcess(tempDir).command(), memoryLimitMb, executionId, true);
+        boolean exitedCleanly = false;
         try {
             ProcessResult result = executeProcess(pb, input, timeoutMs);
 
             if (result.outputLimitExceeded()) {
-                needsCleanup = true;
                 return new TestCaseOutcome(index, false, "RUNTIME_ERROR", result.elapsedMs(),
                         "Output limit exceeded", expected);
             }
             if (result.timedOut()) {
-                needsCleanup = true;
                 return new TestCaseOutcome(index, false, "TIME_LIMIT_EXCEEDED", result.elapsedMs(), "", expected);
             }
+            exitedCleanly = true;
             if (result.exitCode() != 0) {
                 String errorOutput = OutputComparator.truncate(
                         combineFailureOutput(result.stdout(), result.stderr()),
@@ -276,14 +274,12 @@ public class SandboxJudgeService implements JudgeService {
 
             return new TestCaseOutcome(index, passed, verdict, result.elapsedMs(), actualPreview, expectedPreview);
         } catch (IOException e) {
-            needsCleanup = true;
             return new TestCaseOutcome(index, false, "COMPILATION_ERROR", 0L, runner.compilerMissingMessage(), expected);
         } catch (InterruptedException e) {
-            needsCleanup = true;
             Thread.currentThread().interrupt();
             return new TestCaseOutcome(index, false, "RUNTIME_ERROR", 0L, "Execution interrupted.", expected);
         } finally {
-            if (needsCleanup) {
+            if (!exitedCleanly) {
                 sandboxExecutor.cleanup(executionId);
             }
         }
@@ -341,6 +337,9 @@ public class SandboxJudgeService implements JudgeService {
 
             String stdout = getFutureSafely(stdoutFuture);
             String stderr = getFutureSafely(stderrFuture);
+            if (outputLimitExceeded.get()) {
+                return new ProcessResult(-1, elapsedMs, true, false, "", "");
+            }
             return new ProcessResult(process.exitValue(), elapsedMs, false, false, stdout, stderr);
         }
     }

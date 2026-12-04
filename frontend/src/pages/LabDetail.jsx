@@ -130,7 +130,7 @@ export default function LabDetail() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => loadLab()}
+            onClick={handleRefresh}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-card-hover"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -200,6 +200,15 @@ export default function LabDetail() {
             </div>
           </CardHeader>
           <CardBody className="divide-y divide-border-subtle p-0">
+            {lab.status === 'UPCOMING' && (lab.problems || []).length === 0 ? (
+              <div className="px-5 py-6 text-xs text-text-secondary">
+                Problems are hidden until this lab starts at{' '}
+                <strong className="text-text-primary">
+                  {new Date(lab.startTime).toLocaleString()}
+                </strong>
+                .
+              </div>
+            ) : null}
             {(lab.problems || []).map((item, idx) => (
               <div
                 key={item.problemId}
@@ -289,7 +298,7 @@ export default function LabDetail() {
                   </thead>
                   <tbody className="divide-y divide-border-subtle">
                     {triage.students.map((row) => (
-                      <tr key={row.studentName} className="hover:bg-card-hover/60">
+                      <tr key={row.userId ?? row.studentName} className="hover:bg-card-hover/60">
                         <td className="px-4 py-3 font-medium text-text-primary">
                           {row.studentName}
                         </td>

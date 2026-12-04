@@ -7,6 +7,7 @@ import MonacoCodeEditor from '../components/MonacoCodeEditor';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import VerdictBadge from '../components/VerdictBadge';
 import VerdictPanel from '../components/VerdictPanel';
+import { useAuth } from '../context/authContextStore';
 import { getSubmissionResult, getSubmissions } from '../services/api';
 import { getLanguageConfig } from '../utils/codeTemplates';
 
@@ -24,6 +25,7 @@ const VERDICTS = [
 const LANGUAGES = ['ALL', 'JAVA', 'C', 'PYTHON'];
 
 export default function Submissions() {
+  const { isInstructor } = useAuth();
   const [pageData, setPageData] = useState({ content: [], page: 0, totalElements: 0, totalPages: 0 });
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState(null);
@@ -179,18 +181,20 @@ export default function Submissions() {
           ))}
         </select>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border-subtle bg-canvas px-3 py-1.5 text-xs text-text-secondary">
-          <input
-            type="checkbox"
-            checked={mineOnly}
-            onChange={(e) => {
-              setMineOnly(e.target.checked);
-              setPage(0);
-            }}
-            className="accent-accent"
-          />
-          <span>My Submissions Only</span>
-        </label>
+        {isInstructor ? (
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border-subtle bg-canvas px-3 py-1.5 text-xs text-text-secondary">
+            <input
+              type="checkbox"
+              checked={mineOnly}
+              onChange={(e) => {
+                setMineOnly(e.target.checked);
+                setPage(0);
+              }}
+              className="accent-accent"
+            />
+            <span>My Submissions Only</span>
+          </label>
+        ) : null}
 
         <span className="ml-auto font-mono text-xs text-text-muted tabular-nums">
           {pageData.totalElements ?? 0} total
@@ -311,7 +315,11 @@ export default function Submissions() {
               ) : detailError ? (
                 <ErrorState title="Lookup failed" message={detailError} />
               ) : (
-                <VerdictPanel mode="submit" submission={selectedSubmission} />
+                <VerdictPanel
+                  key={selectedSubmission?.id ?? 'none'}
+                  mode="submit"
+                  submission={selectedSubmission}
+                />
               )}
             </CardBody>
           </Card>
@@ -335,6 +343,7 @@ export default function Submissions() {
                 <div className="h-72">
                   <MonacoCodeEditor
                     readOnly
+                    syncKey={selectedSubmission.id}
                     language={getLanguageConfig(selectedSubmission.language).monacoLanguage}
                     value={selectedSubmission.sourceCode}
                   />

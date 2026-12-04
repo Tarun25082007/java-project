@@ -11,6 +11,11 @@ public interface SandboxExecutor {
         return buildProcess(workDir, command, memoryLimitMb);
     }
 
+    default ProcessBuilder buildProcess(
+            Path workDir, List<String> command, int memoryLimitMb, String executionId, boolean readOnlyWorkspace) {
+        return buildProcess(workDir, command, memoryLimitMb, executionId);
+    }
+
     default void cleanup(String executionId) {
     }
 }

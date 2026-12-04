@@ -15,6 +15,7 @@ import com.codejudge.plagiarism.PlagiarismService;
 import com.codejudge.plagiarism.WinnowingDetector;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -127,7 +128,8 @@ public class LabService {
             }
         }
 
-        List<LabProblemItem> items = joined
+        boolean canViewProblems = instructor || (joined && !now.isBefore(lab.getStartTime()));
+        List<LabProblemItem> items = canViewProblems
                 ? lab.getProblems().stream()
                         .map(lp -> new LabProblemItem(
                                 lp.getProblem().getId(),
@@ -146,7 +148,7 @@ public class LabService {
                 lab.getTitle(),
                 lab.getCourseCode(),
                 lab.getDescription(),
-                resolveStatus(lab, LocalDateTime.now()),
+                resolveStatus(lab, now),
                 lab.getStartTime(),
                 lab.getEndTime(),
                 parseLanguages(lab.getAllowedLanguages()),
@@ -177,11 +179,15 @@ public class LabService {
         }
 
         if (!enrollmentRepository.existsByLabIdAndUserId(labId, currentUser.getId())) {
-            enrollmentRepository.save(LabEnrollment.builder()
-                    .lab(lab)
-                    .user(currentUser)
-                    .joinedAt(LocalDateTime.now())
-                    .build());
+            try {
+                enrollmentRepository.save(LabEnrollment.builder()
+                        .lab(lab)
+                        .user(currentUser)
+                        .joinedAt(LocalDateTime.now())
+                        .build());
+            } catch (DataIntegrityViolationException ignored) {
+                // Concurrent join request already enrolled this user.
+            }
         }
         return getLabById(labId, currentUser);
     }
@@ -253,7 +259,10 @@ public class LabService {
             if (!retainedProblemIds.add(item.problemId())) {
                 throw new BadRequestException("Duplicate problem in lab: " + item.problemId());
             }
-            int pts = item.points() != null && item.points() > 0 ? item.points() : 100;
+            if (item.points() != null && (item.points() <= 0 || item.points() > 10000)) {
+                throw new BadRequestException("Problem points must be between 1 and 10000");
+            }
+            int pts = item.points() != null ? item.points() : 100;
             LabProblem existing = existingByProblemId.get(item.problemId());
             if (existing != null) {
                 existing.setOrderIndex(index++);
@@ -305,6 +314,9 @@ public class LabService {
             }
         }
         for (Submission s : submissions) {
+            if (s.getUser() != null && "INSTRUCTOR".equalsIgnoreCase(s.getUser().getRole())) {
+                continue;
+            }
             String key = PlagiarismService.resolveStudentIdentityKey(s);
             Long uid = s.getUser() != null ? s.getUser().getId() : null;
             studentMap.computeIfAbsent(key, k -> new StudentAccumulator(uid, s.getStudentName()))
@@ -319,6 +331,9 @@ public class LabService {
                     problem.getStarterCodeJson(), objectMapper);
             Map<String, Submission> latestByStudentAndLang = new LinkedHashMap<>();
             for (Submission s : submissions) {
+                if (s.getUser() != null && "INSTRUCTOR".equalsIgnoreCase(s.getUser().getRole())) {
+                    continue;
+                }
                 if (!s.getProblem().getId().equals(problem.getId()) || s.getSourceCode() == null) {
                     continue;
                 }
@@ -456,7 +471,10 @@ public class LabService {
             }
             Problem problem = problemRepository.findById(item.problemId())
                     .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + item.problemId()));
-            int pts = item.points() != null && item.points() > 0 ? item.points() : 100;
+            if (item.points() != null && (item.points() <= 0 || item.points() > 10000)) {
+                throw new BadRequestException("Problem points must be between 1 and 10000");
+            }
+            int pts = item.points() != null ? item.points() : 100;
             lab.addProblem(LabProblem.builder()
                     .problem(problem)
                     .orderIndex(index++)
@@ -480,6 +498,13 @@ public class LabService {
         }
         if (request.problems() == null || request.problems().isEmpty()) {
             throw new BadRequestException("At least one problem is required for a lab");
+        }
+        if (request.allowedLanguages() != null && !request.allowedLanguages().isEmpty()) {
+            for (String lang : request.allowedLanguages()) {
+                if (lang == null || lang.isBlank() || !SUPPORTED_LANGUAGES.contains(lang.trim().toUpperCase(Locale.ROOT))) {
+                    throw new BadRequestException("Unsupported language in allowedLanguages: " + lang);
+                }
+            }
         }
     }
 

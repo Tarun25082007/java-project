@@ -1,4 +1,4 @@
-import { ArrowLeft, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, Save, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -36,6 +36,8 @@ export default function LabEditor() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [problemSearch, setProblemSearch] = useState('');
 
   const [form, setForm] = useState({
     title: '',
@@ -110,8 +112,24 @@ export default function LabEditor() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!form.title.trim()) {
+      toast.error('Lab title is required');
+      return;
+    }
+    if (!form.startTime || !form.endTime || new Date(form.endTime) <= new Date(form.startTime)) {
+      toast.error('Lab end time must be after start time');
+      return;
+    }
     if (form.selectedProblems.length === 0) {
       toast.error('Select at least one problem for this lab');
+      return;
+    }
+    const invalidPoints = form.selectedProblems.some((sp) => {
+      const pts = Number(sp.points);
+      return !Number.isInteger(pts) || pts <= 0 || pts > 10000;
+    });
+    if (invalidPoints) {
+      toast.error('Problem points must be an integer between 1 and 10000');
       return;
     }
     setSaving(true);
@@ -125,7 +143,10 @@ export default function LabEditor() {
         endTime: form.endTime.length === 16 ? `${form.endTime}:00` : form.endTime,
         allowedLanguages: form.allowedLanguages,
         hideVerdictsUntilEnd: form.hideVerdictsUntilEnd,
-        problems: form.selectedProblems,
+        problems: form.selectedProblems.map((sp) => ({
+          problemId: sp.problemId,
+          points: Number(sp.points),
+        })),
       };
       if (isEdit) {
         await updateLab(id, payload);
@@ -144,13 +165,16 @@ export default function LabEditor() {
   };
 
   const handleDelete = async () => {
-    if (!isEdit || !window.confirm('Delete this lab session?')) return;
+    if (!isEdit || deleting || !window.confirm('Delete this lab session?')) return;
+    setDeleting(true);
     try {
       await deleteLab(id);
       toast.success('Lab deleted');
       navigate('/labs', { replace: true });
     } catch (err) {
       toast.error(err?.message || 'Failed to delete lab');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -178,10 +202,11 @@ export default function LabEditor() {
             <button
               type="button"
               onClick={handleDelete}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-muted/30 px-3 py-2 text-xs font-medium text-danger hover:bg-danger-muted/60"
+              disabled={deleting || saving}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger-muted/30 px-3 py-2 text-xs font-medium text-danger hover:bg-danger-muted/60 disabled:opacity-60"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete
+              {deleting ? 'Deleting...' : 'Delete'}
             </button>
           ) : null}
           <button
@@ -306,11 +331,30 @@ export default function LabEditor() {
       </Card>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Assign Problems ({form.selectedProblems.length} selected)</CardTitle>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+            <input
+              type="search"
+              value={problemSearch}
+              onChange={(e) => setProblemSearch(e.target.value)}
+              placeholder="Filter problems by title or #id..."
+              className="h-8 w-full rounded-lg border border-border-subtle bg-canvas pr-3 pl-8 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+            />
+          </div>
         </CardHeader>
         <CardBody className="max-h-80 space-y-2 overflow-y-auto">
-          {problems.map((p) => {
+          {problems
+            .filter((p) => {
+              const q = problemSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                String(p.id).includes(q) ||
+                String(p.title || '').toLowerCase().includes(q)
+              );
+            })
+            .map((p) => {
             const selected = form.selectedProblems.find((sp) => sp.problemId === p.id);
             return (
               <div
@@ -340,15 +384,15 @@ export default function LabEditor() {
                     <span className="text-[11px] text-text-secondary">Pts:</span>
                     <input
                       type="number"
-                      min="10"
-                      max="1000"
+                      min="1"
+                      max="10000"
                       value={selected.points}
                       onChange={(e) =>
                         setForm((f) => ({
                           ...f,
                           selectedProblems: f.selectedProblems.map((sp) =>
                             sp.problemId === p.id
-                              ? { ...sp, points: Number(e.target.value) || 100 }
+                              ? { ...sp, points: e.target.value }
                               : sp
                           ),
                         }))

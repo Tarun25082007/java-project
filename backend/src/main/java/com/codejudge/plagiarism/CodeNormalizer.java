@@ -27,12 +27,14 @@ public final class CodeNormalizer {
             "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "with", "yield", "None", "True", "False"
     );
 
-    private static final Pattern C_STYLE_COMMENTS =
-            Pattern.compile("//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/");
-    private static final Pattern PYTHON_COMMENTS =
-            Pattern.compile("#[^\\r\\n]*");
+    private static final String STRING_LITERAL_PATTERN =
+            "\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'";
+    private static final Pattern C_STYLE_STRIP =
+            Pattern.compile(STRING_LITERAL_PATTERN + "|(//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/)");
+    private static final Pattern PYTHON_STRIP =
+            Pattern.compile(STRING_LITERAL_PATTERN + "|(#[^\\r\\n]*)");
     private static final Pattern TOKEN_PATTERN = Pattern.compile(
-            "\"\"\"[\\s\\S]*?\"\"\"|'''[\\s\\S]*?'''|\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'"
+            STRING_LITERAL_PATTERN
                     + "|\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?[lLfFdD]?\\b"
                     + "|[A-Za-z_][A-Za-z0-9_]*"
                     + "|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|->|::|<<|>>|\\+=|-=|\\*=|/=|%="
@@ -53,8 +55,8 @@ public final class CodeNormalizer {
             return List.of();
         }
         String lang = language == null ? "" : language.trim().toUpperCase(Locale.ROOT);
-        Pattern commentPattern = "PYTHON".equals(lang) ? PYTHON_COMMENTS : C_STYLE_COMMENTS;
-        String withoutComments = stripCommentsPreservingLines(sourceCode, commentPattern);
+        Pattern stripPattern = "PYTHON".equals(lang) ? PYTHON_STRIP : C_STYLE_STRIP;
+        String withoutComments = stripCommentsPreservingLines(sourceCode, stripPattern);
 
         List<PositionedToken> tokens = new ArrayList<>();
         Matcher matcher = TOKEN_PATTERN.matcher(withoutComments);
@@ -86,15 +88,19 @@ public final class CodeNormalizer {
         return tokens;
     }
 
-    private static String stripCommentsPreservingLines(String source, Pattern commentPattern) {
-        Matcher m = commentPattern.matcher(source);
+    private static String stripCommentsPreservingLines(String source, Pattern stripPattern) {
+        Matcher m = stripPattern.matcher(source);
         StringBuilder sb = new StringBuilder(source.length());
         int last = 0;
         while (m.find()) {
             sb.append(source, last, m.start());
-            String comment = m.group();
-            for (int i = 0; i < comment.length(); i++) {
-                sb.append(comment.charAt(i) == '\n' ? '\n' : ' ');
+            String comment = m.group(1);
+            if (comment == null) {
+                sb.append(source, m.start(), m.end());
+            } else {
+                for (int i = 0; i < comment.length(); i++) {
+                    sb.append(comment.charAt(i) == '\n' ? '\n' : ' ');
+                }
             }
             last = m.end();
         }

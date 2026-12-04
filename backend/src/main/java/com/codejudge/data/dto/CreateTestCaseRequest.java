@@ -1,9 +1,11 @@
 package com.codejudge.data.dto;
 
+import jakarta.validation.constraints.Size;
+
 public record CreateTestCaseRequest(
         Long id,
-        String input,
-        String expectedOutput,
+        @Size(max = 262144) String input,
+        @Size(max = 262144) String expectedOutput,
         Boolean sample
 ) {
 }

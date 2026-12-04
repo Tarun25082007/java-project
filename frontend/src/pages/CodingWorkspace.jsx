@@ -20,6 +20,26 @@ import {
 } from '../services/api';
 import { CODE_TEMPLATES, getLanguageConfig } from '../utils/codeTemplates';
 
+const EDITOR_SETTINGS_KEY = 'codejudge_editor_settings';
+const DEFAULT_EDITOR_SETTINGS = { fontSize: 14, wordWrap: 'off', tabSize: 4 };
+
+function loadEditorSettings() {
+  try {
+    const raw = window.localStorage.getItem(EDITOR_SETTINGS_KEY);
+    if (!raw) return DEFAULT_EDITOR_SETTINGS;
+    const parsed = JSON.parse(raw);
+    return {
+      fontSize: [12, 13, 14, 15, 16, 18].includes(Number(parsed?.fontSize))
+        ? Number(parsed.fontSize)
+        : 14,
+      wordWrap: parsed?.wordWrap === 'on' ? 'on' : 'off',
+      tabSize: [2, 4].includes(Number(parsed?.tabSize)) ? Number(parsed.tabSize) : 4,
+    };
+  } catch {
+    return DEFAULT_EDITOR_SETTINGS;
+  }
+}
+
 function getDraftStorageKey(problemId, language) {
   return `codejudge_draft_${problemId}_${language}`;
 }
@@ -81,7 +101,7 @@ function LabCountdown({ endTime }) {
 }
 
 function CodingWorkspaceContent({ id, labId }) {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isInstructor, user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
   const [problem, setProblem] = useState(null);
@@ -95,11 +115,19 @@ function CodingWorkspaceContent({ id, labId }) {
   const [code, setCode] = useState(() => loadDraftCode(id, 'JAVA'));
   const [editorSyncKey, setEditorSyncKey] = useState(0);
   const codeRef = useRef(code);
-  const [editorSettings, setEditorSettings] = useState({
-    fontSize: 14,
-    wordWrap: 'off',
-    tabSize: 4,
-  });
+  const [editorSettings, setEditorSettingsState] = useState(loadEditorSettings);
+
+  const setEditorSettings = useCallback((nextSettings) => {
+    setEditorSettingsState((prev) => {
+      const resolved = typeof nextSettings === 'function' ? nextSettings(prev) : nextSettings;
+      try {
+        window.localStorage.setItem(EDITOR_SETTINGS_KEY, JSON.stringify(resolved));
+      } catch {
+        // Ignore storage failures
+      }
+      return resolved;
+    });
+  }, []);
 
   const [mobilePane, setMobilePane] = useState('editor');
   const [bottomTab, setBottomTab] = useState('samples');
@@ -112,7 +140,7 @@ function CodingWorkspaceContent({ id, labId }) {
   const [runError, setRunError] = useState(null);
 
   const [mySubmissions, setMySubmissions] = useState([]);
-  const [loadingMySubmissions, setLoadingMySubmissions] = useState(false);
+  const [submissionsLoadedKey, setSubmissionsLoadedKey] = useState(null);
 
   const [leftWidthPercent, setLeftWidthPercent] = useState(42);
   const splitContainerRef = useRef(null);
@@ -201,6 +229,9 @@ function CodingWorkspaceContent({ id, labId }) {
     retryPoll,
   } = useSubmissionPolling();
 
+  const currentSubmissionsKey = `${id}:${submission?.verdict ?? ''}`;
+  const loadingMySubmissions = isAuthenticated && submissionsLoadedKey !== currentSubmissionsKey;
+
   useEffect(() => {
     if (!isAuthenticated) return;
     const controller = new AbortController();
@@ -214,12 +245,13 @@ function CodingWorkspaceContent({ id, labId }) {
         // Ignore history fetch errors
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoadingMySubmissions(false);
+        if (!controller.signal.aborted) setSubmissionsLoadedKey(currentSubmissionsKey);
       });
     return () => controller.abort();
-  }, [id, isAuthenticated, submission?.verdict]);
+  }, [id, isAuthenticated, currentSubmissionsKey]);
 
   useEffect(() => {
+    if (authLoading) return;
     const controller = new AbortController();
 
     getProblemById(id, { signal: controller.signal })
@@ -277,10 +309,10 @@ function CodingWorkspaceContent({ id, labId }) {
       });
 
     return () => controller.abort();
-  }, [id, reloadTick]);
+  }, [id, reloadTick, authLoading]);
 
   useEffect(() => {
-    if (!labId) return;
+    if (authLoading || !labId) return;
     const controller = new AbortController();
     getLabById(labId, { signal: controller.signal })
       .then((lab) => {
@@ -290,6 +322,7 @@ function CodingWorkspaceContent({ id, labId }) {
           const currentLang = languageRef.current;
           if (!lab.allowedLanguages.includes(currentLang)) {
             const nextLang = lab.allowedLanguages[0];
+            languageRef.current = nextLang;
             const nextDraft = loadDraftCode(id, nextLang, problemRef.current);
             setLanguage(nextLang);
             codeRef.current = nextDraft;
@@ -302,7 +335,7 @@ function CodingWorkspaceContent({ id, labId }) {
         // Ignore if unauthenticated or unavailable
       });
     return () => controller.abort();
-  }, [id, labId]);
+  }, [id, labId, authLoading]);
 
   useEffect(() => {
     const handlePointerMove = (event) => {
@@ -338,9 +371,15 @@ function CodingWorkspaceContent({ id, labId }) {
     return () => {
       if (draftTimerRef.current !== null) {
         window.clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+        try {
+          window.localStorage.setItem(getDraftStorageKey(id, languageRef.current), codeRef.current);
+        } catch {
+          // Ignore storage failures
+        }
       }
     };
-  }, []);
+  }, [id]);
 
   const handleRetry = () => {
     setLoading(true);
@@ -363,31 +402,41 @@ function CodingWorkspaceContent({ id, labId }) {
     }, 250);
   }, [id]);
 
-  const handleLanguageChange = (nextLang) => {
-    if (draftTimerRef.current !== null) {
-      window.clearTimeout(draftTimerRef.current);
-      draftTimerRef.current = null;
-    }
-    try {
-      window.localStorage.setItem(getDraftStorageKey(id, language), codeRef.current);
-    } catch {
-      // Ignore
-    }
-    const nextDraft = loadDraftCode(id, nextLang, problem);
-    setLanguage(nextLang);
-    codeRef.current = nextDraft;
-    setCode(nextDraft);
-    setRunResult(null);
-    setRunError(null);
-    setEditorSyncKey((k) => k + 1);
-  };
+  const isExamRunnerDisabled = Boolean(
+    labContext?.hideVerdictsUntilEnd && labContext?.status === 'ACTIVE' && !isInstructor
+  );
 
-  const handleResetCode = () => {
+  const handleLanguageChange = useCallback(
+    (nextLang) => {
+      if (draftTimerRef.current !== null) {
+        window.clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+      }
+      const prevLang = languageRef.current;
+      try {
+        window.localStorage.setItem(getDraftStorageKey(id, prevLang), codeRef.current);
+      } catch {
+        // Ignore
+      }
+      const nextDraft = loadDraftCode(id, nextLang, problemRef.current);
+      languageRef.current = nextLang;
+      setLanguage(nextLang);
+      codeRef.current = nextDraft;
+      setCode(nextDraft);
+      setRunResult(null);
+      setRunError(null);
+      setEditorSyncKey((k) => k + 1);
+    },
+    [id]
+  );
+
+  const handleResetCode = useCallback(() => {
     if (draftTimerRef.current !== null) {
       window.clearTimeout(draftTimerRef.current);
       draftTimerRef.current = null;
     }
-    const starter = getStarterForProblem(problem, language);
+    const currentLang = languageRef.current;
+    const starter = getStarterForProblem(problemRef.current, currentLang);
     codeRef.current = starter;
     setCode(starter);
     setRunResult(null);
@@ -403,49 +452,56 @@ function CodingWorkspaceContent({ id, labId }) {
       lastBlurAtMs: 0,
     };
     try {
-      window.localStorage.setItem(getDraftStorageKey(id, language), starter);
+      window.localStorage.setItem(getDraftStorageKey(id, currentLang), starter);
     } catch {
       // Ignore
     }
     toast.info('Reset editor to starter template');
-  };
+  }, [id]);
 
-  const executeRun = async (stdinOverride = null) => {
-    if (!isAuthenticated) {
-      toast.error('Please sign in to run code');
-      navigate('/login');
-      return;
-    }
-    const currentCode = codeRef.current;
-    if (!currentCode.trim()) {
-      toast.error('Source code cannot be empty');
-      return;
-    }
+  const executeRun = useCallback(
+    async (stdinOverride = null) => {
+      if (isExamRunnerDisabled) {
+        toast.info('Code runner is disabled during exam mode');
+        return;
+      }
+      if (!isAuthenticated) {
+        toast.error('Please sign in to run code');
+        navigate('/login');
+        return;
+      }
+      const currentCode = codeRef.current;
+      if (!currentCode.trim()) {
+        toast.error('Source code cannot be empty');
+        return;
+      }
 
-    setBottomTab('run');
-    setRunning(true);
-    setRunResult(null);
-    setRunError(null);
+      setBottomTab('run');
+      setRunning(true);
+      setRunResult(null);
+      setRunError(null);
 
-    try {
-      const payload = {
-        problemId: problem.id,
-        language,
-        sourceCode: currentCode,
-        ...(stdinOverride !== null ? { customInput: stdinOverride } : {}),
-      };
-      const result = await runCode(payload);
-      setRunResult(result);
-    } catch (err) {
-      setRunError(err?.message || 'Failed to execute run.');
-    } finally {
-      setRunning(false);
-    }
-  };
+      try {
+        const payload = {
+          problemId: problemRef.current.id,
+          language: languageRef.current,
+          sourceCode: currentCode,
+          ...(stdinOverride !== null ? { customInput: stdinOverride } : {}),
+        };
+        const result = await runCode(payload);
+        setRunResult(result);
+      } catch (err) {
+        setRunError(err?.message || 'Failed to execute run.');
+      } finally {
+        setRunning(false);
+      }
+    },
+    [isAuthenticated, isExamRunnerDisabled, navigate]
+  );
 
-  const handleRunClick = () => executeRun(null);
+  const handleRunClick = useCallback(() => executeRun(null), [executeRun]);
 
-  const handleSubmitClick = () => {
+  const handleSubmitClick = useCallback(() => {
     if (!isAuthenticated) {
       toast.error('Please sign in to submit a solution');
       navigate('/login');
@@ -461,9 +517,9 @@ function CodingWorkspaceContent({ id, labId }) {
     const t = telemetryRef.current;
     const codingDurationMs = t.startedAtMs > 0 ? Math.max(0, Date.now() - t.startedAtMs) : 0;
     submitSolution({
-      problemId: problem.id,
+      problemId: problemRef.current.id,
       studentName: user?.displayName,
-      language,
+      language: languageRef.current,
       sourceCode: currentCode,
       ...(labId ? { labId: Number(labId) } : {}),
       telemetry: {
@@ -475,7 +531,20 @@ function CodingWorkspaceContent({ id, labId }) {
         tabBlurCount: t.tabBlurCount,
       },
     });
-  };
+  }, [isAuthenticated, labId, navigate, submitSolution, user?.displayName]);
+
+  const handleToggleExpand = useCallback(() => {
+    setBottomExpanded((prev) => !prev);
+  }, []);
+
+  const handleBottomResizeStart = useCallback(
+    (e) => {
+      isDraggingBottomRef.current = true;
+      dragStartYRef.current = e.clientY;
+      dragStartHeightRef.current = panelHeightPx;
+    },
+    [panelHeightPx]
+  );
 
   const submissionState = useMemo(
     () => ({
@@ -602,6 +671,8 @@ function CodingWorkspaceContent({ id, labId }) {
         onSubmitClick={handleSubmitClick}
         isRunning={running}
         isSubmitting={submitting || polling}
+        runDisabled={isExamRunnerDisabled}
+        runDisabledReason="Code runner is disabled during Exam Mode"
         editorSettings={editorSettings}
         onEditorSettingsChange={setEditorSettings}
       />
@@ -688,17 +759,14 @@ function CodingWorkspaceContent({ id, labId }) {
             activeTab={bottomTab}
             onTabChange={setBottomTab}
             expanded={bottomExpanded}
-            onToggleExpand={() => setBottomExpanded((prev) => !prev)}
+            onToggleExpand={handleToggleExpand}
             panelHeightPx={panelHeightPx}
-            onResizeStart={(e) => {
-              isDraggingBottomRef.current = true;
-              dragStartYRef.current = e.clientY;
-              dragStartHeightRef.current = panelHeightPx;
-            }}
+            onResizeStart={handleBottomResizeStart}
             customInput={customInput}
             onCustomInputChange={setCustomInput}
-            onRunCustomInput={(stdin) => executeRun(stdin)}
+            onRunCustomInput={executeRun}
             isRunning={running}
+            runDisabled={isExamRunnerDisabled}
             runResult={runResult}
             runError={runError}
             submissionState={submissionState}
