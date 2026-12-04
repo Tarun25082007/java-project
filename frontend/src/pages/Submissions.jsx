@@ -141,9 +141,11 @@ export default function Submissions() {
             type="button"
             onClick={() => fetchList()}
             disabled={loadingList}
+            aria-label="Refresh submissions"
+            title="Refresh submissions"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary hover:bg-card-hover"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? 'animate-spin' : ''}`} aria-hidden="true" />
           </button>
         </form>
       </div>
@@ -314,6 +316,11 @@ export default function Submissions() {
                 <LoadingSkeleton lines={4} />
               ) : detailError ? (
                 <ErrorState title="Lookup failed" message={detailError} />
+              ) : !selectedSubmission && rows.length > 0 ? (
+                <EmptyState
+                  title="Select a submission"
+                  description="Choose a submission from the list or enter a submission ID above to inspect its verdict and code."
+                />
               ) : (
                 <VerdictPanel
                   key={selectedSubmission?.id ?? 'none'}

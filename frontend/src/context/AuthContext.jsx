@@ -2,20 +2,44 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authApi, configureApiAuth } from '../services/api';
 import { AuthContext, ROLES } from './authContextStore';
 
+const SESSION_HINT_KEY = 'codejudge_has_session';
+
+function hasSessionHint() {
+  try {
+    return window.localStorage.getItem(SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setSessionHint(active) {
+  try {
+    if (active) {
+      window.localStorage.setItem(SESSION_HINT_KEY, '1');
+    } else {
+      window.localStorage.removeItem(SESSION_HINT_KEY);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [accessToken, setAccessToken] = useState(null);
   const accessTokenRef = useRef(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => hasSessionHint());
 
   const clearSession = useCallback(() => {
     accessTokenRef.current = null;
+    setSessionHint(false);
     setUser(null);
     setAccessToken(null);
   }, []);
 
   const applySession = useCallback((authResponse) => {
     accessTokenRef.current = authResponse.accessToken;
+    setSessionHint(true);
     setAccessToken(authResponse.accessToken);
     setUser(authResponse.user);
     return authResponse;
@@ -39,6 +63,9 @@ export function AuthProvider({ children }) {
   }, [applySession, clearSession]);
 
   useEffect(() => {
+    if (!hasSessionHint()) {
+      return undefined;
+    }
     let active = true;
     (async () => {
       try {

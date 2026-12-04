@@ -35,7 +35,7 @@ export default function Navbar({ onOpenMenu }) {
           type="button"
           onClick={onOpenMenu}
           aria-label="Open navigation menu"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-card text-text-secondary transition-colors hover:bg-card-hover hover:text-text-primary lg:hidden"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-card text-text-secondary transition-colors hover:bg-card-hover hover:text-text-primary lg:hidden"
         >
           <Menu className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -47,22 +47,22 @@ export default function Navbar({ onOpenMenu }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
         {isAuthenticated && user ? (
           <>
-            <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 text-xs">
-              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-accent-muted text-accent">
+            <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-card px-2 py-1.5 text-xs sm:px-2.5">
+              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-muted text-accent">
                 {user.role === ROLES.INSTRUCTOR ? (
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
                   <User className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
               </div>
-              <span className="max-w-32 truncate font-medium text-text-primary">
+              <span className="max-w-20 truncate font-medium text-text-primary sm:max-w-32">
                 {user.displayName}
               </span>
               <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                className={`hidden rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase sm:inline ${
                   user.role === ROLES.INSTRUCTOR
                     ? 'bg-accent-muted text-accent'
                     : 'bg-success-muted text-success'
@@ -75,6 +75,8 @@ export default function Navbar({ onOpenMenu }) {
             <button
               type="button"
               onClick={handleLogout}
+              aria-label="Logout"
+              title="Logout"
               className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-card-hover hover:text-text-primary"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
