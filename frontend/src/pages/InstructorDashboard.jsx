@@ -231,36 +231,54 @@ export default function InstructorDashboard() {
               Verdict Distribution
             </CardTitle>
           </CardHeader>
-          <CardBody className="h-64">
+          <CardBody className="flex h-64 flex-col">
             {verdictData.length === 0 ? (
               <p className="text-xs text-text-secondary">No submissions recorded yet.</p>
             ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={verdictData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={48}
-                    outerRadius={80}
-                    paddingAngle={3}
-                  >
-                    {verdictData.map((entry) => (
-                      <Cell key={entry.name} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0f172a',
-                      borderColor: '#1e293b',
-                      color: '#f8fafc',
-                      fontSize: '12px',
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+              <>
+                <div className="min-h-0 flex-1">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={verdictData}
+                        dataKey="value"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={44}
+                        outerRadius={74}
+                        paddingAngle={verdictData.length > 1 ? 3 : 0}
+                        isAnimationActive={false}
+                      >
+                        {verdictData.map((entry) => (
+                          <Cell key={entry.name} fill={entry.color} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#0f172a',
+                          borderColor: '#1e293b',
+                          color: '#f8fafc',
+                          fontSize: '12px',
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-text-secondary">
+                  {verdictData.map((entry) => (
+                    <span key={entry.name} className="inline-flex items-center gap-1.5">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: entry.color }}
+                        aria-hidden="true"
+                      />
+                      <span>{entry.name}</span>
+                      <span className="font-mono text-text-primary tabular-nums">({entry.value})</span>
+                    </span>
+                  ))}
+                </div>
+              </>
             )}
           </CardBody>
         </Card>

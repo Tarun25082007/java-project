@@ -48,7 +48,7 @@ export default memo(function WorkspaceToolbar({
       : SUPPORTED_LANGUAGES;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-subtle bg-surface px-3 py-2.5 sm:px-4">
+    <div className="relative z-20 flex flex-wrap items-center justify-between gap-2.5 border-b border-border-subtle bg-surface px-3 py-2.5 sm:px-4">
       <div className="flex items-center gap-2.5">
         <Link
           to={backTo}
