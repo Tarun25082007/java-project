@@ -93,7 +93,7 @@ export default memo(function WorkspaceToolbar({
           </button>
 
           {settingsOpen ? (
-            <div className="absolute right-0 z-40 mt-2 w-60 rounded-xl border border-border-subtle bg-surface p-3.5 shadow-2xl">
+            <div className="absolute left-0 z-40 mt-2 w-60 rounded-xl border border-border-subtle bg-surface p-3.5 shadow-2xl sm:right-0 sm:left-auto">
               <p className="mb-3 text-xs font-semibold text-text-primary">Editor Preferences</p>
               <div className="space-y-3 text-xs">
                 <label className="flex items-center justify-between gap-2">
