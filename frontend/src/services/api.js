@@ -238,6 +238,8 @@ export const authApi = {
     requestJson('/api/auth/register', { method: 'POST', body: payload, skipAuthRefresh: true }),
   login: (payload) =>
     requestJson('/api/auth/login', { method: 'POST', body: payload, skipAuthRefresh: true }),
+  googleLogin: (payload) =>
+    requestJson('/api/auth/google', { method: 'POST', body: payload, skipAuthRefresh: true }),
   refresh: () => {
     if (!inFlightRefreshRequest) {
       inFlightRefreshRequest = requestJson('/api/auth/refresh', {

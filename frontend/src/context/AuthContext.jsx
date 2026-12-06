@@ -96,6 +96,14 @@ export function AuthProvider({ children }) {
     [applySession]
   );
 
+  const googleLogin = useCallback(
+    async (payload) => {
+      const res = await authApi.googleLogin(payload);
+      return applySession(res);
+    },
+    [applySession]
+  );
+
   const register = useCallback(
     async (payload) => {
       const res = await authApi.register(payload);
@@ -122,11 +130,12 @@ export function AuthProvider({ children }) {
       isAuthenticated: Boolean(user && accessToken),
       isInstructor: user?.role === ROLES.INSTRUCTOR,
       login,
+      googleLogin,
       register,
       logout,
       refreshSession,
     }),
-    [user, accessToken, loading, login, register, logout, refreshSession]
+    [user, accessToken, loading, login, googleLogin, register, logout, refreshSession]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
