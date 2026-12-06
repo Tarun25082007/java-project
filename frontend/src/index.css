@@ -34,9 +34,16 @@
   body,
   #root {
     min-height: 100vh;
+    color-scheme: dark;
     background-color: var(--color-canvas);
     color: var(--color-text-primary);
     font-family: var(--font-sans);
+  }
+
+  select,
+  option {
+    background-color: var(--color-surface);
+    color: var(--color-text-primary);
   }
 
   * {
