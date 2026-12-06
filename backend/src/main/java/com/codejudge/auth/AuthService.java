@@ -10,7 +10,6 @@ import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -131,19 +130,15 @@ public class AuthService {
         if (!"INSTRUCTOR".equalsIgnoreCase(request.role())) {
             return "STUDENT";
         }
-        boolean isProd = environment != null && environment.acceptsProfiles(Profiles.of("prod"));
         boolean hasConfiguredCode = instructorInviteCode != null && !instructorInviteCode.isBlank();
-        if (hasConfiguredCode) {
-            String provided = request.inviteCode() == null ? "" : request.inviteCode().trim();
-            if (!MessageDigest.isEqual(
-                    provided.getBytes(StandardCharsets.UTF_8),
-                    instructorInviteCode.trim().getBytes(StandardCharsets.UTF_8))) {
-                throw new BadRequestException("Invalid or missing instructor invite code");
-            }
-            return "INSTRUCTOR";
-        }
-        if (isProd) {
+        if (!hasConfiguredCode) {
             throw new BadRequestException("Instructor self-registration is disabled without an invite code");
+        }
+        String provided = request.inviteCode() == null ? "" : request.inviteCode().trim();
+        if (!MessageDigest.isEqual(
+                provided.getBytes(StandardCharsets.UTF_8),
+                instructorInviteCode.trim().getBytes(StandardCharsets.UTF_8))) {
+            throw new BadRequestException("Invalid or missing instructor invite code");
         }
         return "INSTRUCTOR";
     }

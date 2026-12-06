@@ -165,11 +165,12 @@ export default function Register() {
           {form.role === ROLES.INSTRUCTOR ? (
             <div>
               <label htmlFor="reg-invite-code" className="mb-1 block text-xs font-medium text-text-secondary">
-                Instructor Invite Code (if required)
+                Instructor Invite Code
               </label>
               <input
                 id="reg-invite-code"
                 type="password"
+                required
                 value={form.inviteCode}
                 onChange={(e) => setForm((f) => ({ ...f, inviteCode: e.target.value }))}
                 placeholder="Enter invite code..."

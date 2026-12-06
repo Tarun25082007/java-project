@@ -40,8 +40,14 @@ function loadEditorSettings() {
   }
 }
 
-function getDraftStorageKey(problemId, language) {
-  return `codejudge_draft_${problemId}_${language}`;
+function getDraftUserScope(user) {
+  if (user?.id != null) return String(user.id);
+  if (user?.username) return String(user.username);
+  return 'guest';
+}
+
+function getDraftStorageKey(problemId, language, userScope = 'guest') {
+  return `codejudge_draft_${userScope}_${problemId}_${language}`;
 }
 
 function getStarterForProblem(problem, language) {
@@ -52,9 +58,9 @@ function getStarterForProblem(problem, language) {
   return CODE_TEMPLATES[language] || '';
 }
 
-function loadDraftCode(problemId, language, problem = null) {
+function loadDraftCode(problemId, language, problem = null, userScope = 'guest') {
   try {
-    const saved = window.localStorage.getItem(getDraftStorageKey(problemId, language));
+    const saved = window.localStorage.getItem(getDraftStorageKey(problemId, language, userScope));
     if (saved !== null) return saved;
   } catch {
     // Ignore storage failures
@@ -66,7 +72,16 @@ export default function CodingWorkspace() {
   const { id = '1' } = useParams();
   const [searchParams] = useSearchParams();
   const labId = searchParams.get('labId');
-  return <CodingWorkspaceContent key={`${id}-${labId || 'solo'}`} id={id} labId={labId} />;
+  const { user } = useAuth();
+  const userScope = getDraftUserScope(user);
+  return (
+    <CodingWorkspaceContent
+      key={`${id}-${labId || 'solo'}-${userScope}`}
+      id={id}
+      labId={labId}
+      userScope={userScope}
+    />
+  );
 }
 
 function formatLabRemaining(endTimeStr) {
@@ -100,7 +115,7 @@ function LabCountdown({ endTime }) {
   );
 }
 
-function CodingWorkspaceContent({ id, labId }) {
+function CodingWorkspaceContent({ id, labId, userScope }) {
   const { isAuthenticated, isInstructor, user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
@@ -112,7 +127,7 @@ function CodingWorkspaceContent({ id, labId }) {
   const [reloadTick, setReloadTick] = useState(0);
 
   const [language, setLanguage] = useState('JAVA');
-  const [code, setCode] = useState(() => loadDraftCode(id, 'JAVA'));
+  const [code, setCode] = useState(() => loadDraftCode(id, 'JAVA', null, userScope));
   const [editorSyncKey, setEditorSyncKey] = useState(0);
   const codeRef = useRef(code);
   const [editorSettings, setEditorSettingsState] = useState(loadEditorSettings);
@@ -264,7 +279,7 @@ function CodingWorkspaceContent({ id, labId }) {
           const currentLang = languageRef.current;
           let resolved = prev;
           try {
-            const saved = window.localStorage.getItem(getDraftStorageKey(id, currentLang));
+            const saved = window.localStorage.getItem(getDraftStorageKey(id, currentLang, userScope));
             if (saved !== null) resolved = saved;
             else if (data?.starterCode?.[currentLang]) resolved = data.starterCode[currentLang];
           } catch {
@@ -373,13 +388,13 @@ function CodingWorkspaceContent({ id, labId }) {
         window.clearTimeout(draftTimerRef.current);
         draftTimerRef.current = null;
         try {
-          window.localStorage.setItem(getDraftStorageKey(id, languageRef.current), codeRef.current);
+          window.localStorage.setItem(getDraftStorageKey(id, languageRef.current, userScope), codeRef.current);
         } catch {
           // Ignore storage failures
         }
       }
     };
-  }, [id]);
+  }, [id, userScope]);
 
   const handleRetry = () => {
     setLoading(true);
@@ -395,12 +410,12 @@ function CodingWorkspaceContent({ id, labId }) {
     }
     draftTimerRef.current = window.setTimeout(() => {
       try {
-        window.localStorage.setItem(getDraftStorageKey(id, languageRef.current), nextValue);
+        window.localStorage.setItem(getDraftStorageKey(id, languageRef.current, userScope), nextValue);
       } catch {
         // Ignore storage failures
       }
     }, 250);
-  }, [id]);
+  }, [id, userScope]);
 
   const isExamRunnerDisabled = Boolean(
     labContext?.hideVerdictsUntilEnd && labContext?.status === 'ACTIVE' && !isInstructor
@@ -414,11 +429,11 @@ function CodingWorkspaceContent({ id, labId }) {
       }
       const prevLang = languageRef.current;
       try {
-        window.localStorage.setItem(getDraftStorageKey(id, prevLang), codeRef.current);
+        window.localStorage.setItem(getDraftStorageKey(id, prevLang, userScope), codeRef.current);
       } catch {
         // Ignore
       }
-      const nextDraft = loadDraftCode(id, nextLang, problemRef.current);
+      const nextDraft = loadDraftCode(id, nextLang, problemRef.current, userScope);
       languageRef.current = nextLang;
       setLanguage(nextLang);
       codeRef.current = nextDraft;
@@ -427,7 +442,7 @@ function CodingWorkspaceContent({ id, labId }) {
       setRunError(null);
       setEditorSyncKey((k) => k + 1);
     },
-    [id]
+    [id, userScope]
   );
 
   const handleResetCode = useCallback(() => {
@@ -452,12 +467,12 @@ function CodingWorkspaceContent({ id, labId }) {
       lastBlurAtMs: 0,
     };
     try {
-      window.localStorage.setItem(getDraftStorageKey(id, currentLang), starter);
+      window.localStorage.setItem(getDraftStorageKey(id, currentLang, userScope), starter);
     } catch {
       // Ignore
     }
     toast.info('Reset editor to starter template');
-  }, [id]);
+  }, [id, userScope]);
 
   const executeRun = useCallback(
     async (stdinOverride = null) => {
