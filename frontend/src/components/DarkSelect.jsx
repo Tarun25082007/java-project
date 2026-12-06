@@ -7,6 +7,8 @@ export default function DarkSelect({
   options,
   ariaLabel,
   className = '',
+  buttonClassName = '',
+  menuAlign = 'left',
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
@@ -41,11 +43,11 @@ export default function DarkSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex h-8 items-center justify-between gap-2 rounded-xl border border-border-subtle bg-canvas px-3 text-xs font-medium text-text-primary transition-colors hover:border-border-strong hover:bg-card focus:border-accent focus:outline-none"
+        className={`inline-flex h-8 items-center justify-between gap-2 rounded-xl border border-border-subtle bg-canvas px-3 text-xs font-medium text-text-primary transition-colors hover:border-border-strong hover:bg-card focus:border-accent focus:outline-none ${buttonClassName}`}
       >
-        <span>{selectedOption?.label ?? value}</span>
+        <span className="truncate">{selectedOption?.label ?? value}</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 text-text-secondary transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`h-3.5 w-3.5 shrink-0 text-text-secondary transition-transform ${open ? 'rotate-180' : ''}`}
           aria-hidden="true"
         />
       </button>
@@ -54,7 +56,7 @@ export default function DarkSelect({
         <ul
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute left-0 z-50 mt-1.5 min-w-full max-h-64 overflow-y-auto rounded-xl border border-border-subtle bg-surface p-1 shadow-2xl"
+          className={`absolute ${menuAlign === 'right' ? 'right-0' : 'left-0'} z-50 mt-1.5 min-w-full max-h-64 overflow-y-auto rounded-xl border border-border-subtle bg-surface p-1 shadow-2xl`}
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;

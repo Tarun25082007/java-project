@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import CodeComparison from '../components/CodeComparison';
 import CollusionClustersPanel from '../components/CollusionClustersPanel';
+import DarkSelect from '../components/DarkSelect';
 import FlaggedPairsTable from '../components/FlaggedPairsTable';
 import SimilarityMatrix from '../components/SimilarityMatrix';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
@@ -254,21 +255,19 @@ export default function PlagiarismDashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <DarkSelect
             value={selectedProblemId}
-            onChange={(e) => {
+            onChange={(val) => {
               setLoading(true);
-              setSearchParams({ problemId: e.target.value });
+              setSearchParams({ problemId: val });
             }}
-            aria-label="Select problem"
-            className="h-9 rounded-lg border border-border-subtle bg-card px-3 text-xs font-medium text-text-primary"
-          >
-            {problems.map((p) => (
-              <option key={p.id} value={String(p.id)}>
-                #{p.id} — {p.title}
-              </option>
-            ))}
-          </select>
+            ariaLabel="Select problem"
+            buttonClassName="h-9 bg-card max-w-64"
+            options={problems.map((p) => ({
+              value: String(p.id),
+              label: `#${p.id} — ${p.title}`,
+            }))}
+          />
 
           <button
             type="button"
@@ -356,18 +355,16 @@ export default function PlagiarismDashboard() {
             ))}
           </div>
 
-          <select
+          <DarkSelect
             value={reviewFilter}
-            onChange={(e) => setReviewFilter(e.target.value)}
-            aria-label="Filter by review status"
-            className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary"
-          >
-            {REVIEW_FILTERS.map((rf) => (
-              <option key={rf} value={rf}>
-                Review: {rf}
-              </option>
-            ))}
-          </select>
+            onChange={setReviewFilter}
+            ariaLabel="Filter by review status"
+            menuAlign="right"
+            options={REVIEW_FILTERS.map((rf) => ({
+              value: rf,
+              label: `Review: ${rf}`,
+            }))}
+          />
         </div>
       </div>
 

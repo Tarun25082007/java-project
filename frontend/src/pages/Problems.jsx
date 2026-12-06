@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import DarkSelect from '../components/DarkSelect';
 import ProblemsTable from '../components/ProblemsTable';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
 import { useAuth } from '../context/authContextStore';
@@ -267,43 +268,35 @@ export default function Problems() {
               })}
             </div>
 
-            <select
+            <DarkSelect
               value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value)}
-              aria-label="Filter by problem mode"
-              className="h-8 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-text-primary focus:border-accent focus:outline-none"
-            >
-              {PROBLEM_TYPES.map((pt) => (
-                <option key={pt} value={pt}>
-                  Mode: {pt}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedType}
+              ariaLabel="Filter by problem mode"
+              buttonClassName="bg-card"
+              options={PROBLEM_TYPES.map((pt) => ({ value: pt, label: `Mode: ${pt}` }))}
+            />
 
-            <select
+            <DarkSelect
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-              aria-label="Filter by status"
-              className="h-8 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-text-primary"
-            >
-              {STATUS_FILTERS.map((st) => (
-                <option key={st} value={st}>
-                  Status: {st}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedStatus}
+              ariaLabel="Filter by status"
+              buttonClassName="bg-card"
+              options={STATUS_FILTERS.map((st) => ({ value: st, label: `Status: ${st}` }))}
+            />
 
-            <select
+            <DarkSelect
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              aria-label="Sort problems"
-              className="h-8 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-text-primary"
-            >
-              <option value="id">Sort: ID</option>
-              <option value="title">Sort: Title</option>
-              <option value="difficulty">Sort: Difficulty</option>
-              <option value="acceptance">Sort: Acceptance</option>
-            </select>
+              onChange={setSortBy}
+              ariaLabel="Sort problems"
+              menuAlign="right"
+              buttonClassName="bg-card"
+              options={[
+                { value: 'id', label: 'Sort: ID' },
+                { value: 'title', label: 'Sort: Title' },
+                { value: 'difficulty', label: 'Sort: Difficulty' },
+                { value: 'acceptance', label: 'Sort: Acceptance' },
+              ]}
+            />
           </div>
         </div>
 

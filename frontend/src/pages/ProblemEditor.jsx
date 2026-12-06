@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { toast } from 'sonner';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
+import DarkSelect from '../components/DarkSelect';
 import { ErrorState, LoadingSkeleton } from '../components/StatusState';
 import {
   createProblem,
@@ -249,28 +250,34 @@ export default function ProblemEditor() {
 
           <div>
             <label className="mb-1 block text-xs font-medium text-text-secondary">Difficulty</label>
-            <select
+            <DarkSelect
               value={form.difficulty}
-              onChange={(e) => setForm((f) => ({ ...f, difficulty: e.target.value }))}
-              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
-            >
-              <option value="EASY">EASY</option>
-              <option value="MEDIUM">MEDIUM</option>
-              <option value="HARD">HARD</option>
-            </select>
+              onChange={(val) => setForm((f) => ({ ...f, difficulty: val }))}
+              ariaLabel="Difficulty"
+              className="w-full"
+              buttonClassName="h-9 w-full"
+              options={[
+                { value: 'EASY', label: 'EASY' },
+                { value: 'MEDIUM', label: 'MEDIUM' },
+                { value: 'HARD', label: 'HARD' },
+              ]}
+            />
           </div>
 
           <div>
             <label className="mb-1 block text-xs font-medium text-text-secondary">Problem Mode</label>
-            <select
+            <DarkSelect
               value={form.problemType}
-              onChange={(e) => setForm((f) => ({ ...f, problemType: e.target.value }))}
-              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
-            >
-              <option value="STANDARD">STANDARD (stdin/stdout)</option>
-              <option value="DEBUGGING">DEBUGGING (Bug-fix lab)</option>
-              <option value="PARTIAL">PARTIAL (Implement skeleton)</option>
-            </select>
+              onChange={(val) => setForm((f) => ({ ...f, problemType: val }))}
+              ariaLabel="Problem Mode"
+              className="w-full"
+              buttonClassName="h-9 w-full"
+              options={[
+                { value: 'STANDARD', label: 'STANDARD (stdin/stdout)' },
+                { value: 'DEBUGGING', label: 'DEBUGGING (Bug-fix lab)' },
+                { value: 'PARTIAL', label: 'PARTIAL (Implement skeleton)' },
+              ]}
+            />
           </div>
 
           <div>

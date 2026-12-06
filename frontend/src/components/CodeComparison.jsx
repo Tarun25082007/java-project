@@ -10,6 +10,7 @@ import {
 } from '../services/api';
 import { getLanguageConfig } from '../utils/codeTemplates';
 import { Card, CardBody, CardHeader, CardTitle } from './Card';
+import DarkSelect from './DarkSelect';
 import { IntegrityBadge, TelemetrySummaryPanel } from './IntegrityBadge';
 import SimilarityBadge from './SimilarityBadge';
 import { LoadingSkeleton } from './StatusState';
@@ -408,15 +409,18 @@ export default function CodeComparison({
                 <label className="mb-1 block text-xs font-medium text-text-secondary">
                   Review Decision
                 </label>
-                <select
+                <DarkSelect
                   value={reviewStatus}
-                  onChange={(e) => setReviewStatus(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary"
-                >
-                  <option value="PENDING">PENDING</option>
-                  <option value="CONFIRMED">CONFIRMED</option>
-                  <option value="DISMISSED">DISMISSED</option>
-                </select>
+                  onChange={setReviewStatus}
+                  ariaLabel="Review Decision"
+                  className="w-full"
+                  buttonClassName="h-9 w-full"
+                  options={[
+                    { value: 'PENDING', label: 'PENDING' },
+                    { value: 'CONFIRMED', label: 'CONFIRMED' },
+                    { value: 'DISMISSED', label: 'DISMISSED' },
+                  ]}
+                />
               </div>
 
               <div className="flex-1">

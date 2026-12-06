@@ -2,6 +2,7 @@ import { ArrowLeft, Play, RotateCcw, Send, Settings2 } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { SUPPORTED_LANGUAGES } from '../utils/codeTemplates';
+import DarkSelect from './DarkSelect';
 
 export default memo(function WorkspaceToolbar({
   problemId,
@@ -64,21 +65,16 @@ export default memo(function WorkspaceToolbar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center">
-          <span className="sr-only">Programming language</span>
-          <select
-            value={language}
-            onChange={(e) => onLanguageChange(e.target.value)}
-            aria-label="Programming language"
-            className="rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 text-xs font-medium text-text-primary focus:border-accent focus:outline-none"
-          >
-            {availableLanguages.map((lang) => (
-              <option key={lang.id} value={lang.id}>
-                {lang.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <DarkSelect
+          value={language}
+          onChange={onLanguageChange}
+          ariaLabel="Programming language"
+          buttonClassName="bg-card"
+          options={availableLanguages.map((lang) => ({
+            value: lang.id,
+            label: lang.label,
+          }))}
+        />
 
         <div className="relative" ref={settingsContainerRef}>
           <button
@@ -96,62 +92,65 @@ export default memo(function WorkspaceToolbar({
             <div className="absolute left-0 z-40 mt-2 w-60 rounded-xl border border-border-subtle bg-surface p-3.5 shadow-2xl sm:right-0 sm:left-auto">
               <p className="mb-3 text-xs font-semibold text-text-primary">Editor Preferences</p>
               <div className="space-y-3 text-xs">
-                <label className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-text-secondary">Font Size</span>
-                  <select
+                  <DarkSelect
                     value={editorSettings.fontSize}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       onEditorSettingsChange?.({
                         ...editorSettings,
-                        fontSize: Number(e.target.value),
+                        fontSize: Number(val),
                       })
                     }
-                    className="rounded border border-border-subtle bg-canvas px-2 py-1 text-text-primary"
-                  >
-                    {[12, 13, 14, 15, 16, 18].map((sz) => (
-                      <option key={sz} value={sz}>
-                        {sz}px
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    ariaLabel="Font Size"
+                    menuAlign="right"
+                    buttonClassName="h-7 px-2"
+                    options={[12, 13, 14, 15, 16, 18].map((sz) => ({
+                      value: sz,
+                      label: `${sz}px`,
+                    }))}
+                  />
+                </div>
 
-                <label className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-text-secondary">Tab Size</span>
-                  <select
+                  <DarkSelect
                     value={editorSettings.tabSize}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       onEditorSettingsChange?.({
                         ...editorSettings,
-                        tabSize: Number(e.target.value),
+                        tabSize: Number(val),
                       })
                     }
-                    className="rounded border border-border-subtle bg-canvas px-2 py-1 text-text-primary"
-                  >
-                    {[2, 4].map((tab) => (
-                      <option key={tab} value={tab}>
-                        {tab} spaces
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    ariaLabel="Tab Size"
+                    menuAlign="right"
+                    buttonClassName="h-7 px-2"
+                    options={[2, 4].map((tab) => ({
+                      value: tab,
+                      label: `${tab} spaces`,
+                    }))}
+                  />
+                </div>
 
-                <label className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-text-secondary">Word Wrap</span>
-                  <select
+                  <DarkSelect
                     value={editorSettings.wordWrap}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       onEditorSettingsChange?.({
                         ...editorSettings,
-                        wordWrap: e.target.value,
+                        wordWrap: val,
                       })
                     }
-                    className="rounded border border-border-subtle bg-canvas px-2 py-1 text-text-primary"
-                  >
-                    <option value="off">Off</option>
-                    <option value="on">On</option>
-                  </select>
-                </label>
+                    ariaLabel="Word Wrap"
+                    menuAlign="right"
+                    buttonClassName="h-7 px-2"
+                    options={[
+                      { value: 'off', label: 'Off' },
+                      { value: 'on', label: 'On' },
+                    ]}
+                  />
+                </div>
               </div>
             </div>
           ) : null}
