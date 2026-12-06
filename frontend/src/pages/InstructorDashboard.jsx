@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowRight,
   BarChart3,
   ChevronLeft,
   ChevronRight,
@@ -149,46 +150,79 @@ export default function InstructorDashboard() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex flex-col gap-4 border-b border-border-subtle pb-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-border-subtle pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-text-primary">Instructor Hub</h2>
           <p className="mt-1 text-sm text-text-secondary">
-            Monitor submissions, manage problems, and review integrity at a glance.
+            Manage problems, schedule timed labs, and monitor submissions and integrity.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={loadDashboard}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-card hover:text-text-primary"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </button>
-          <Link
-            to="/instructor/plagiarism"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card"
-          >
-            <GitCompareArrows className="h-3.5 w-3.5 text-accent" />
-            Plagiarism Lab
-          </Link>
-          <Link
-            to="/instructor/labs/new"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card"
-          >
-            <FlaskConical className="h-3.5 w-3.5 text-accent" />
-            Schedule Lab
-          </Link>
-          <Link
-            to="/instructor/problems/new"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover"
-          >
-            <FilePlus2 className="h-3.5 w-3.5" />
-            New Problem
-          </Link>
-        </div>
+        <button
+          type="button"
+          onClick={loadDashboard}
+          className="inline-flex w-fit items-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-card hover:text-text-primary"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Refresh Data
+        </button>
       </div>
+
+      <section aria-label="Instructor workflows" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <Link
+          to="/instructor/problems/new"
+          className="group flex items-start justify-between gap-3 rounded-xl border border-border-subtle bg-surface p-4 transition-colors hover:border-accent/50 hover:bg-card"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent">
+              <FilePlus2 className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-text-primary">Author Problem</p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Create coding, debugging, or partial problems with test cases.
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent" />
+        </Link>
+
+        <Link
+          to="/instructor/labs/new"
+          className="group flex items-start justify-between gap-3 rounded-xl border border-border-subtle bg-surface p-4 transition-colors hover:border-accent/50 hover:bg-card"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent">
+              <FlaskConical className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-text-primary">Schedule Lab</p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Set up timed lab sessions, access codes, and exam mode.
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent" />
+        </Link>
+
+        <Link
+          to="/instructor/plagiarism"
+          className="group flex items-start justify-between gap-3 rounded-xl border border-border-subtle bg-surface p-4 transition-colors hover:border-accent/50 hover:bg-card"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent">
+              <GitCompareArrows className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-text-primary">Plagiarism Lab</p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Inspect code similarity, collusion clusters, and risk scores.
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent" />
+        </Link>
+      </section>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Card>
