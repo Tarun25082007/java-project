@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
+import DarkDateTimePicker from '../components/DarkDateTimePicker';
 import { ErrorState, LoadingSkeleton } from '../components/StatusState';
 import {
   createLab,
@@ -250,23 +251,19 @@ export default function LabEditor() {
 
           <div>
             <label className="mb-1 block text-xs font-medium text-text-secondary">Start Time</label>
-            <input
-              type="datetime-local"
-              required
+            <DarkDateTimePicker
+              ariaLabel="Start Time"
               value={form.startTime}
-              onChange={(e) => setForm((f) => ({ ...f, startTime: e.target.value }))}
-              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
+              onChange={(val) => setForm((f) => ({ ...f, startTime: val }))}
             />
           </div>
 
           <div>
             <label className="mb-1 block text-xs font-medium text-text-secondary">End Time</label>
-            <input
-              type="datetime-local"
-              required
+            <DarkDateTimePicker
+              ariaLabel="End Time"
               value={form.endTime}
-              onChange={(e) => setForm((f) => ({ ...f, endTime: e.target.value }))}
-              className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-3 text-xs text-text-primary"
+              onChange={(val) => setForm((f) => ({ ...f, endTime: val }))}
             />
           </div>
 
