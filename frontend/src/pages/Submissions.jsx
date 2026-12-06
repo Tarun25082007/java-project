@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Code2, RefreshCw, Search } from 'lucide-reac
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
+import DarkSelect from '../components/DarkSelect';
 import { IntegrityBadge, TelemetrySummaryPanel } from '../components/IntegrityBadge';
 import MonacoCodeEditor from '../components/MonacoCodeEditor';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../components/StatusState';
@@ -151,37 +152,25 @@ export default function Submissions() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border-subtle bg-card p-3">
-        <select
+        <DarkSelect
           value={verdictFilter}
-          onChange={(e) => {
-            setVerdictFilter(e.target.value);
+          onChange={(val) => {
+            setVerdictFilter(val);
             setPage(0);
           }}
-          aria-label="Filter by verdict"
-          className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary"
-        >
-          {VERDICTS.map((v) => (
-            <option key={v} value={v}>
-              Verdict: {v}
-            </option>
-          ))}
-        </select>
+          ariaLabel="Filter by verdict"
+          options={VERDICTS.map((v) => ({ value: v, label: `Verdict: ${v}` }))}
+        />
 
-        <select
+        <DarkSelect
           value={languageFilter}
-          onChange={(e) => {
-            setLanguageFilter(e.target.value);
+          onChange={(val) => {
+            setLanguageFilter(val);
             setPage(0);
           }}
-          aria-label="Filter by language"
-          className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary"
-        >
-          {LANGUAGES.map((l) => (
-            <option key={l} value={l}>
-              Language: {l}
-            </option>
-          ))}
-        </select>
+          ariaLabel="Filter by language"
+          options={LANGUAGES.map((l) => ({ value: l, label: `Language: ${l}` }))}
+        />
 
         {isInstructor ? (
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border-subtle bg-canvas px-3 py-1.5 text-xs text-text-secondary">

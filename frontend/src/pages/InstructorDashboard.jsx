@@ -29,6 +29,7 @@ import {
 } from 'recharts';
 import { toast } from 'sonner';
 import { Card, CardBody, CardHeader, CardTitle } from '../components/Card';
+import DarkSelect from '../components/DarkSelect';
 import DifficultyBadge from '../components/DifficultyBadge';
 import { ErrorState, LoadingSkeleton } from '../components/StatusState';
 import {
@@ -387,20 +388,20 @@ export default function InstructorDashboard() {
                   className="h-8 w-52 rounded-lg border border-border-subtle bg-canvas pr-3 pl-8 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
                 />
               </div>
-              <select
+              <DarkSelect
                 value={difficultyFilter}
-                onChange={(e) => {
-                  setDifficultyFilter(e.target.value);
+                onChange={(val) => {
+                  setDifficultyFilter(val);
                   setPage(1);
                 }}
-                aria-label="Filter by difficulty"
-                className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary focus:border-accent focus:outline-none"
-              >
-                <option value="ALL">All Difficulties</option>
-                <option value="EASY">Easy</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="HARD">Hard</option>
-              </select>
+                ariaLabel="Filter by difficulty"
+                options={[
+                  { value: 'ALL', label: 'All Difficulties' },
+                  { value: 'EASY', label: 'Easy' },
+                  { value: 'MEDIUM', label: 'Medium' },
+                  { value: 'HARD', label: 'Hard' },
+                ]}
+              />
             </div>
           </CardHeader>
           <CardBody className="p-0">
