@@ -1,15 +1,19 @@
 import {
   Activity,
   BarChart3,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   FilePlus2,
   FlaskConical,
   GitCompareArrows,
   Layers,
+  ListChecks,
   RefreshCw,
+  Search,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Bar,
@@ -42,6 +46,8 @@ const VERDICT_COLORS = {
   PENDING: '#3b82f6',
 };
 
+const PAGE_SIZE = 12;
+
 export default function InstructorDashboard() {
   const [analytics, setAnalytics] = useState(null);
   const [problems, setProblems] = useState([]);
@@ -49,6 +55,11 @@ export default function InstructorDashboard() {
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
   const [reloadTick, setReloadTick] = useState(0);
+
+  const [activeTab, setActiveTab] = useState('overview');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [difficultyFilter, setDifficultyFilter] = useState('ALL');
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,6 +105,27 @@ export default function InstructorDashboard() {
     }
   };
 
+  const filteredProblems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return problems.filter((p) => {
+      if (difficultyFilter !== 'ALL' && p.difficulty !== difficultyFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(p.id).includes(q) ||
+        (p.title && p.title.toLowerCase().includes(q))
+      );
+    });
+  }, [problems, searchQuery, difficultyFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProblems.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedProblems = filteredProblems.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
+
   if (loading) {
     return <LoadingSkeleton lines={8} />;
   }
@@ -108,16 +140,19 @@ export default function InstructorDashboard() {
     color: VERDICT_COLORS[name] || '#64748b',
   }));
 
-  const problemStatsData = (analytics?.problemStats || []).slice(0, 8);
+  const problemStatsData = (analytics?.problemStats || []).slice(0, 8).map((item) => ({
+    ...item,
+    shortTitle: item.title?.length > 14 ? `${item.title.slice(0, 14)}…` : item.title,
+  }));
   const judgeMetrics = analytics?.judgeMetrics;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mx-auto max-w-6xl space-y-6">
+      <div className="flex flex-col gap-4 border-b border-border-subtle pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-text-primary">Instructor Hub</h2>
-          <p className="text-sm text-text-secondary">
-            Platform analytics, live sandbox queue telemetry, and problem authoring controls.
+          <h2 className="text-xl font-bold tracking-tight text-text-primary">Instructor Hub</h2>
+          <p className="mt-1 text-sm text-text-secondary">
+            Monitor submissions, manage problems, and review integrity at a glance.
           </p>
         </div>
 
@@ -125,28 +160,28 @@ export default function InstructorDashboard() {
           <button
             type="button"
             onClick={loadDashboard}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs font-medium text-text-primary hover:bg-card-hover"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-card hover:text-text-primary"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </button>
           <Link
             to="/instructor/plagiarism"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs font-medium text-text-primary hover:bg-card-hover"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card"
           >
             <GitCompareArrows className="h-3.5 w-3.5 text-accent" />
             Plagiarism Lab
           </Link>
           <Link
             to="/instructor/labs/new"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2 text-xs font-medium text-text-primary hover:bg-card-hover"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-text-primary transition-colors hover:bg-card"
           >
             <FlaskConical className="h-3.5 w-3.5 text-accent" />
             Schedule Lab
           </Link>
           <Link
             to="/instructor/problems/new"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover"
           >
             <FilePlus2 className="h-3.5 w-3.5" />
             New Problem
@@ -154,9 +189,9 @@ export default function InstructorDashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Card>
-          <CardBody className="space-y-1 p-4">
+          <CardBody className="space-y-1.5 p-5">
             <p className="text-xs font-medium text-text-secondary">Total Problems</p>
             <p className="font-mono text-2xl font-bold text-text-primary tabular-nums">
               {analytics?.totalProblems ?? 0}
@@ -164,7 +199,7 @@ export default function InstructorDashboard() {
           </CardBody>
         </Card>
         <Card>
-          <CardBody className="space-y-1 p-4">
+          <CardBody className="space-y-1.5 p-5">
             <p className="text-xs font-medium text-text-secondary">Total Submissions</p>
             <p className="font-mono text-2xl font-bold text-text-primary tabular-nums">
               {analytics?.totalSubmissions ?? 0}
@@ -172,181 +207,293 @@ export default function InstructorDashboard() {
           </CardBody>
         </Card>
         <Card>
-          <CardBody className="space-y-1 p-4">
-            <p className="text-xs font-medium text-text-secondary">Overall Acceptance</p>
+          <CardBody className="space-y-1.5 p-5">
+            <p className="text-xs font-medium text-text-secondary">Acceptance Rate</p>
             <p className="font-mono text-2xl font-bold text-success tabular-nums">
               {Number(analytics?.overallAcceptanceRate ?? 0).toFixed(1)}%
             </p>
           </CardBody>
         </Card>
         <Card>
-          <CardBody className="space-y-1 p-4">
+          <CardBody className="space-y-1.5 p-5">
             <p className="flex items-center gap-1.5 text-xs font-medium text-text-secondary">
               <Activity className="h-3.5 w-3.5 text-accent" />
-              Judge Queue (Active / Queued)
+              Judge Queue
             </p>
             <p className="font-mono text-2xl font-bold text-text-primary tabular-nums">
-              {judgeMetrics?.activeJobs ?? 0} / {judgeMetrics?.queuedJobs ?? 0}
+              {judgeMetrics?.activeJobs ?? 0}
+              <span className="text-sm font-normal text-text-muted"> active</span>
+              {' · '}
+              {judgeMetrics?.queuedJobs ?? 0}
+              <span className="text-sm font-normal text-text-muted"> queued</span>
             </p>
           </CardBody>
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-accent" />
-              Acceptance Rate by Problem (%)
-            </CardTitle>
-          </CardHeader>
-          <CardBody className="h-64">
-            {problemStatsData.length === 0 ? (
-              <p className="text-xs text-text-secondary">No problem data yet.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={problemStatsData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="title" tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                  <YAxis domain={[0, 100]} tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0f172a',
-                      borderColor: '#1e293b',
-                      color: '#f8fafc',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="acceptanceRate" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardBody>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-accent" />
-              Verdict Distribution
-            </CardTitle>
-          </CardHeader>
-          <CardBody className="flex h-64 flex-col">
-            {verdictData.length === 0 ? (
-              <p className="text-xs text-text-secondary">No submissions recorded yet.</p>
-            ) : (
-              <>
-                <div className="min-h-0 flex-1">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={verdictData}
-                        dataKey="value"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={44}
-                        outerRadius={74}
-                        paddingAngle={verdictData.length > 1 ? 3 : 0}
-                        isAnimationActive={false}
-                      >
-                        {verdictData.map((entry) => (
-                          <Cell key={entry.name} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#0f172a',
-                          borderColor: '#1e293b',
-                          color: '#f8fafc',
-                          fontSize: '12px',
-                        }}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-text-secondary">
-                  {verdictData.map((entry) => (
-                    <span key={entry.name} className="inline-flex items-center gap-1.5">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: entry.color }}
-                        aria-hidden="true"
-                      />
-                      <span>{entry.name}</span>
-                      <span className="font-mono text-text-primary tabular-nums">({entry.value})</span>
-                    </span>
-                  ))}
-                </div>
-              </>
-            )}
-          </CardBody>
-        </Card>
+      <div className="flex items-center gap-1 rounded-xl border border-border-subtle bg-surface p-1 w-fit">
+        <button
+          type="button"
+          onClick={() => setActiveTab('overview')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+            activeTab === 'overview'
+              ? 'bg-accent text-white shadow-sm'
+              : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          Analytics Overview
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('problems')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+            activeTab === 'problems'
+              ? 'bg-accent text-white shadow-sm'
+              : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          <ListChecks className="h-3.5 w-3.5" />
+          Problem Bank
+          <span
+            className={`rounded-full px-2 py-0.5 font-mono text-[11px] ${
+              activeTab === 'problems' ? 'bg-white/20 text-white' : 'bg-canvas text-text-secondary'
+            }`}
+          >
+            {problems.length}
+          </span>
+        </button>
       </div>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Problem Bank Management</CardTitle>
-          <Link
-            to="/instructor/problems/new"
-            className="text-xs font-medium text-accent hover:underline"
-          >
-            + Create Problem
-          </Link>
-        </CardHeader>
-        <CardBody className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-border-subtle bg-surface/80 text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                  <th className="w-16 px-5 py-3">ID</th>
-                  <th className="px-5 py-3">Title</th>
-                  <th className="w-28 px-5 py-3">Difficulty</th>
-                  <th className="w-32 px-5 py-3">Submissions</th>
-                  <th className="w-28 px-5 py-3">Acceptance</th>
-                  <th className="w-40 px-5 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border-subtle">
-                {problems.map((p) => (
-                  <tr key={p.id} className="hover:bg-card-hover/60">
-                    <td className="px-5 py-3 font-mono text-xs text-text-muted">#{p.id}</td>
-                    <td className="px-5 py-3 font-medium text-text-primary">{p.title}</td>
-                    <td className="px-5 py-3">
-                      <DifficultyBadge difficulty={p.difficulty} />
-                    </td>
-                    <td className="px-5 py-3 font-mono text-xs text-text-secondary">
-                      {p.totalSubmissions ?? 0}
-                    </td>
-                    <td className="px-5 py-3 font-mono text-xs text-text-secondary">
-                      {p.totalSubmissions > 0 ? `${Number(p.acceptanceRate ?? 0).toFixed(1)}%` : '—'}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Link
-                          to={`/instructor/problems/${p.id}/edit`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card-hover"
+      {activeTab === 'overview' ? (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-accent" />
+                Acceptance Rate by Problem (%)
+              </CardTitle>
+            </CardHeader>
+            <CardBody className="h-72">
+              {problemStatsData.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-text-secondary">
+                  No problem submission data yet.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={problemStatsData} margin={{ top: 8, right: 12, left: -12, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis dataKey="shortTitle" tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                    <YAxis domain={[0, 100]} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                    <Tooltip
+                      labelFormatter={(_, payload) => payload?.[0]?.payload?.title || ''}
+                      contentStyle={{
+                        backgroundColor: '#0f172a',
+                        borderColor: '#1e293b',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                        borderRadius: '8px',
+                      }}
+                    />
+                    <Bar dataKey="acceptanceRate" name="Acceptance %" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-accent" />
+                Verdict Distribution
+              </CardTitle>
+            </CardHeader>
+            <CardBody className="flex h-72 flex-col">
+              {verdictData.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-text-secondary">
+                  No submissions recorded yet.
+                </div>
+              ) : (
+                <>
+                  <div className="min-h-0 flex-1">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={verdictData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={48}
+                          outerRadius={80}
+                          paddingAngle={verdictData.length > 1 ? 3 : 0}
+                          isAnimationActive={false}
                         >
-                          <Edit3 className="h-3 w-3" />
-                          Edit
-                        </Link>
-                        <button
-                          type="button"
-                          disabled={deletingId === p.id}
-                          onClick={() => handleDeleteProblem(p)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-danger-muted/30 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-muted/60 disabled:opacity-50"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </td>
+                          {verdictData.map((entry) => (
+                            <Cell key={entry.name} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#0f172a',
+                            borderColor: '#1e293b',
+                            color: '#f8fafc',
+                            fontSize: '12px',
+                            borderRadius: '8px',
+                          }}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-text-secondary">
+                    {verdictData.map((entry) => (
+                      <span key={entry.name} className="inline-flex items-center gap-1.5">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: entry.color }}
+                          aria-hidden="true"
+                        />
+                        <span>{entry.name.replaceAll('_', ' ')}</span>
+                        <span className="font-mono text-text-primary tabular-nums">({entry.value})</span>
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+            </CardBody>
+          </Card>
+        </div>
+      ) : (
+        <Card>
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle>Problem Bank Management</CardTitle>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Showing {paginatedProblems.length} of {filteredProblems.length} matching problems
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Search by title or #id..."
+                  className="h-8 w-52 rounded-lg border border-border-subtle bg-canvas pr-3 pl-8 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                />
+              </div>
+              <select
+                value={difficultyFilter}
+                onChange={(e) => {
+                  setDifficultyFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter by difficulty"
+                className="h-8 rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-text-primary focus:border-accent focus:outline-none"
+              >
+                <option value="ALL">All Difficulties</option>
+                <option value="EASY">Easy</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="HARD">Hard</option>
+              </select>
+            </div>
+          </CardHeader>
+          <CardBody className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border-subtle bg-surface/80 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                    <th className="w-16 px-5 py-3">ID</th>
+                    <th className="px-5 py-3">Title</th>
+                    <th className="w-28 px-5 py-3">Difficulty</th>
+                    <th className="w-32 px-5 py-3">Submissions</th>
+                    <th className="w-28 px-5 py-3">Acceptance</th>
+                    <th className="w-40 px-5 py-3 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </CardBody>
-      </Card>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {paginatedProblems.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-5 py-8 text-center text-xs text-text-secondary">
+                        No problems match your search or filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedProblems.map((p) => (
+                      <tr key={p.id} className="transition-colors hover:bg-card-hover/60">
+                        <td className="px-5 py-3.5 font-mono text-xs text-text-muted">#{p.id}</td>
+                        <td className="px-5 py-3.5 font-medium text-text-primary">{p.title}</td>
+                        <td className="px-5 py-3.5">
+                          <DifficultyBadge difficulty={p.difficulty} />
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-text-secondary">
+                          {p.totalSubmissions ?? 0}
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-text-secondary">
+                          {p.totalSubmissions > 0 ? `${Number(p.acceptanceRate ?? 0).toFixed(1)}%` : '—'}
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Link
+                              to={`/instructor/problems/${p.id}/edit`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card-hover"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              Edit
+                            </Link>
+                            <button
+                              type="button"
+                              disabled={deletingId === p.id}
+                              onClick={() => handleDeleteProblem(p)}
+                              aria-label={`Delete ${p.title}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-danger/30 bg-danger-muted/30 px-2.5 py-1 text-xs font-medium text-danger hover:bg-danger-muted/60 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {totalPages > 1 ? (
+              <div className="flex items-center justify-between border-t border-border-subtle px-5 py-3 text-xs text-text-secondary">
+                <span>
+                  Page {currentPage} of {totalPages}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-canvas px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Prev
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-canvas px-2.5 py-1 text-xs font-medium text-text-primary hover:bg-card disabled:opacity-40"
+                  >
+                    Next
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </CardBody>
+        </Card>
+      )}
     </div>
   );
 }
