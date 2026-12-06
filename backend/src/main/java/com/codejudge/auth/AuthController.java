@@ -1,6 +1,7 @@
 package com.codejudge.auth;
 
 import com.codejudge.common.dto.AuthDtos.AuthResponse;
+import com.codejudge.common.dto.AuthDtos.GoogleLoginRequest;
 import com.codejudge.common.dto.AuthDtos.LoginRequest;
 import com.codejudge.common.dto.AuthDtos.RegisterRequest;
 import com.codejudge.common.dto.AuthDtos.UserProfileResponse;
@@ -46,6 +47,16 @@ public class AuthController {
             HttpServletResponse response
     ) {
         AuthService.AuthResult result = authService.login(request);
+        setRefreshCookie(response, result.refreshToken(), Duration.ofMillis(jwtService.getRefreshTtlMs()));
+        return ResponseEntity.ok(result.response());
+    }
+
+    @PostMapping("/google")
+    public ResponseEntity<AuthResponse> googleLogin(
+            @Valid @RequestBody GoogleLoginRequest request,
+            HttpServletResponse response
+    ) {
+        AuthService.AuthResult result = authService.googleLogin(request);
         setRefreshCookie(response, result.refreshToken(), Duration.ofMillis(jwtService.getRefreshTtlMs()));
         return ResponseEntity.ok(result.response());
     }

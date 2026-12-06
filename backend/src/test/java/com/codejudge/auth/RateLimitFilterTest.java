@@ -79,4 +79,26 @@ class RateLimitFilterTest {
             SecurityContextHolder.clearContext();
         }
     }
+
+    @Test
+    void loginFailureRateLimit_blocksAfterMaxFailedAttempts() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter(20, 15, 2);
+        FilterChain failingChain = (req, res) -> ((MockHttpServletResponse) res).setStatus(403);
+
+        for (int i = 0; i < 2; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/auth/login");
+            req.setRemoteAddr("10.0.0.9");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(req, res, failingChain);
+            assertEquals(403, res.getStatus());
+        }
+
+        MockHttpServletRequest blockedReq = new MockHttpServletRequest("POST", "/api/auth/google");
+        blockedReq.setRemoteAddr("10.0.0.9");
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        filter.doFilter(blockedReq, blockedRes, failingChain);
+
+        assertEquals(429, blockedRes.getStatus());
+        assertNotNull(blockedRes.getHeader("Retry-After"));
+    }
 }

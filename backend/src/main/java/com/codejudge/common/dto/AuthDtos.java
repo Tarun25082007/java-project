@@ -24,8 +24,23 @@ public final class AuthDtos {
 
     public record LoginRequest(
             @NotBlank @Email String email,
-            @NotBlank String password
+            @NotBlank String password,
+            String role,
+            String inviteCode
     ) {
+        public LoginRequest(String email, String password) {
+            this(email, password, null, null);
+        }
+    }
+
+    public record GoogleLoginRequest(
+            @NotBlank String idToken,
+            String role,
+            String inviteCode
+    ) {
+        public GoogleLoginRequest(String idToken, String role) {
+            this(idToken, role, null);
+        }
     }
 
     public record UserProfileResponse(

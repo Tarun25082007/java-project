@@ -28,24 +28,33 @@ import java.util.concurrent.locks.ReentrantLock;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final long WINDOW_MS = 60_000L;
+    private static final long LOGIN_FAILURE_WINDOW_MS = 15 * 60_000L;
     private static final int MAX_TRACKED_KEYS = 2048;
 
     private final int maxRequestsPerMinute;
     private final int authMaxRequestsPerMinute;
+    private final int loginFailuresPer15Min;
     private final ConcurrentHashMap<String, ClientWindow> requestWindows = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ClientWindow> loginFailureWindows = new ConcurrentHashMap<>();
     private final AtomicLong lastEvictionMs = new AtomicLong(System.currentTimeMillis());
 
     public RateLimitFilter(int maxRequestsPerMinute) {
-        this(maxRequestsPerMinute, 15);
+        this(maxRequestsPerMinute, 15, 10);
+    }
+
+    public RateLimitFilter(int maxRequestsPerMinute, int authMaxRequestsPerMinute) {
+        this(maxRequestsPerMinute, authMaxRequestsPerMinute, 10);
     }
 
     @Autowired
     public RateLimitFilter(
             @Value("${judge.rate-limit.per-minute:20}") int maxRequestsPerMinute,
-            @Value("${app.auth.rate-limit.per-minute:15}") int authMaxRequestsPerMinute
+            @Value("${app.auth.rate-limit.per-minute:15}") int authMaxRequestsPerMinute,
+            @Value("${app.auth.login-rate-limit.per-15-min:10}") int loginFailuresPer15Min
     ) {
         this.maxRequestsPerMinute = Math.max(1, maxRequestsPerMinute);
         this.authMaxRequestsPerMinute = Math.max(1, authMaxRequestsPerMinute);
+        this.loginFailuresPer15Min = Math.max(1, loginFailuresPer15Min);
     }
 
     @Override
@@ -71,6 +80,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
         evictIfNeeded(now);
 
+        if (isLoginEndpoint(uri)) {
+            long failRetryAfter = checkWindowExceeded(
+                    loginFailureWindows,
+                    "login-fail:ip:" + request.getRemoteAddr(),
+                    loginFailuresPer15Min,
+                    LOGIN_FAILURE_WINDOW_MS,
+                    now
+            );
+            if (failRetryAfter > 0) {
+                writeTooManyRequests(response, failRetryAfter, "Too many failed login attempts. Retry after " + failRetryAfter + "s.");
+                return;
+            }
+        }
+
         ClientWindow window = requestWindows.computeIfAbsent(key, k -> new ClientWindow(now));
 
         long retryAfterSeconds = 0;
@@ -91,14 +114,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         if (retryAfterSeconds > 0) {
-            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-            response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.getWriter().write("{\"error\":\"Too Many Requests\",\"message\":\"Rate limit exceeded. Retry after " + retryAfterSeconds + "s.\"}");
+            writeTooManyRequests(response, retryAfterSeconds, "Rate limit exceeded. Retry after " + retryAfterSeconds + "s.");
             return;
         }
 
         filterChain.doFilter(request, response);
+
+        if (isLoginEndpoint(uri)
+                && (response.getStatus() == HttpStatus.UNAUTHORIZED.value()
+                || response.getStatus() == HttpStatus.FORBIDDEN.value())) {
+            recordEvent(loginFailureWindows, "login-fail:ip:" + request.getRemoteAddr(), LOGIN_FAILURE_WINDOW_MS, System.currentTimeMillis());
+        }
     }
 
     private void evictIfNeeded(long now) {
@@ -139,8 +165,66 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private boolean isAuthEndpoint(String uri) {
         return "/api/auth/login".equals(uri)
+                || "/api/auth/google".equals(uri)
                 || "/api/auth/register".equals(uri)
                 || "/api/auth/refresh".equals(uri);
+    }
+
+    private boolean isLoginEndpoint(String uri) {
+        return "/api/auth/login".equals(uri) || "/api/auth/google".equals(uri);
+    }
+
+    private long checkWindowExceeded(
+            ConcurrentHashMap<String, ClientWindow> map,
+            String key,
+            int limit,
+            long windowMs,
+            long now
+    ) {
+        ClientWindow window = map.get(key);
+        if (window == null) {
+            return 0;
+        }
+        window.lock.lock();
+        try {
+            window.lastSeenMs = now;
+            while (!window.timestamps.isEmpty() && now - window.timestamps.peekFirst() >= windowMs) {
+                window.timestamps.pollFirst();
+            }
+            if (window.timestamps.size() >= limit) {
+                long oldest = window.timestamps.peekFirst() != null ? window.timestamps.peekFirst() : now;
+                return Math.max(1L, (windowMs - (now - oldest) + 999L) / 1000L);
+            }
+            return 0;
+        } finally {
+            window.lock.unlock();
+        }
+    }
+
+    private void recordEvent(
+            ConcurrentHashMap<String, ClientWindow> map,
+            String key,
+            long windowMs,
+            long now
+    ) {
+        ClientWindow window = map.computeIfAbsent(key, k -> new ClientWindow(now));
+        window.lock.lock();
+        try {
+            window.lastSeenMs = now;
+            while (!window.timestamps.isEmpty() && now - window.timestamps.peekFirst() >= windowMs) {
+                window.timestamps.pollFirst();
+            }
+            window.timestamps.addLast(now);
+        } finally {
+            window.lock.unlock();
+        }
+    }
+
+    private void writeTooManyRequests(HttpServletResponse response, long retryAfterSeconds, String message) throws IOException {
+        response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+        response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.getWriter().write("{\"error\":\"Too Many Requests\",\"message\":\"" + message + "\"}");
     }
 
     private boolean isLabJoinEndpoint(String uri) {
