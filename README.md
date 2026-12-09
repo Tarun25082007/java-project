@@ -25,7 +25,7 @@ flowchart LR
 - **Timed Coding Labs & Exam Mode (`/labs`)**: Scheduled lab windows (`UPCOMING`/`ACTIVE`/`ENDED`), constant-time access-code enrollment, language locks, real-time countdowns, `hideVerdictsUntilEnd` exam-mode verdict masking (across both REST and SSE), server-side bypass prevention when `labId` is omitted or via `/api/submissions/run`, and Instructor Integrity Triage (`/labs/:id` triage table).
 - **Real-Time Verdict Streaming**: Server-Sent Events (`GET /api/submissions/{id}/stream`) backed by `SubmissionEventBus` with automatic client polling fallback.
 - **Plagiarism & Behavioral Integrity Studio**: Precomputed Winnowing k-gram fingerprinting with starter-template boilerplate exclusion, cross-language mode, connected-component collusion clusters, bounded 256-entry LRU report cache, chronological student attempt timelines, editor behavioral telemetry (`codingDurationMs`, `keystrokeCount`, `pasteCount`, `pastedChars`, `tabBlurCount`), combined risk scoring, Monaco `DiffEditor`, persisted review workflow, and formula-safe CSV export.
-- **IDE & Instructor Studio**: Route-lazy React 19 workspace with ref-backed `MonacoCodeEditor` (zero workspace re-render per keystroke), Markdown + KaTeX statements, `My Submissions` history tab, custom `stdin` runner, Recharts analytics, live judge metrics, and full Problem/Lab CRUD.
+- **IDE & Instructor Studio**: Route-lazy React 19 workspace with ref-backed `MonacoCodeEditor` (zero workspace re-render per keystroke) and per-user scoped editor drafts, Markdown + KaTeX statements, collapsible topic tag filtering, `My Submissions` history tab, custom `stdin` runner, Recharts analytics, live judge metrics, seeded DSA problem catalog & interactive labs, and full Problem/Lab CRUD.
 
 ## Tech Stack
 
@@ -69,7 +69,7 @@ npm run dev
 | `JWT_SECRET` | HMAC-SHA256 signing key (required, non-placeholder, >= 32 bytes in `prod`) | Dev fallback only |
 | `JWT_ACCESS_TTL_MS` | Access token TTL in milliseconds | `900000` (15m) |
 | `JWT_REFRESH_TTL_MS` | Refresh token TTL in milliseconds | `604800000` (7d) |
-| `INSTRUCTOR_INVITE_CODE` | Invite code required for `INSTRUCTOR` registration (required in `prod`) | `""` |
+| `INSTRUCTOR_INVITE_CODE` | Instructor Code required for `INSTRUCTOR` registration (required in `prod`) | `123456` (dev fallback) |
 | `APP_COOKIE_SECURE` | Set `Secure` attribute on `codejudge_refresh` cookie | `false` (`true` in `prod`) |
 | `APP_CORS_ALLOWED_ORIGINS` | Comma-separated allowed frontend origins | `http://localhost:5173` |
 | `APP_AUTH_RATE_LIMIT_PER_MINUTE` | Max auth/lab-join requests per IP per minute | `15` |
@@ -100,13 +100,13 @@ npm run dev
 
 ## Running Tests
 
-### Backend (`112` JUnit 5 / MockMvc tests)
+### Backend (`125` JUnit 5 / MockMvc tests)
 ```bash
 mvn -f backend/pom.xml test
 ```
 > On Windows, if your default `PATH` uses an older JDK or lacks `mvn`, run `start-dev.bat` or set `JAVA_HOME` to JDK 21+ (e.g., IntelliJ IDEA's bundled `jbr` and `mvn.cmd`).
 
-### Frontend (`18` unit/contract tests + `oxlint` + Vite build)
+### Frontend (`29` unit/contract tests + `oxlint` + Vite build)
 ```bash
 npm --prefix frontend run lint
 npm --prefix frontend test
